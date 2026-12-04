@@ -33,6 +33,13 @@ jobs:
           version: 4.0.9 # the version the port is developed with
           actions-cache-folder: emsdk-cache
 
+      # The port's changes to Emscripten's WebGL library (tools/emscripten/): lenient buffer mapping, which the engine's dynamic
+      # vertex buffers need, and guards on shader and program queries. Skipped when the cached emsdk already has them.
+      - name: Patch Emscripten
+        run: |
+          EM=$(dirname "$(command -v emcc)")
+          patch -p1 -R --dry-run -s -d "$EM" < tools/emscripten/libwebgl-4.0.9.patch > /dev/null 2>&1 || patch -p1 -d "$EM" < tools/emscripten/libwebgl-4.0.9.patch
+
       - name: Tools
         run: sudo apt-get update && sudo apt-get install -y wabt zip
 
