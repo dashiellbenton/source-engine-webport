@@ -1,0 +1,23 @@
+/* Shared by the launcher (index.html) and the pack page (pack.html) */
+:root { --bg: #111418; --panel: #1b2027; --line: #2c333d; --text: #e7ebf0; --dim: #9aa5b1; --accent: #4fa3ff; --warn: #f0b14a; --bad: #ff6b6b; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, sans-serif; }
+main { max-width: 640px; margin: 0 auto; padding: 48px 16px; }
+h1 { font-size: 22px; margin: 0 0 4px; }
+p { margin: 6px 0; color: var(--dim); }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px; margin-top: 18px; }
+h2 { font-size: 15px; margin: 0 0 10px; }
+.row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.row.spread { justify-content: space-between; }
+button, .button, select, input:not([type=file]) { font: inherit; color: var(--text); background: #252c35; border: 1px solid var(--line); border-radius: 7px; padding: 8px 14px; cursor: pointer; text-decoration: none; }
+input:not([type=file]) { cursor: text; width: 14em; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #06111f; font-weight: 600; }
+button:disabled { opacity: .45; cursor: default; }
+input[type=file] { display: none; }
+#status { margin-top: 10px; min-height: 1.4em; }
+.warn { color: var(--warn); } .bad { color: var(--bad); }
+small { color: var(--dim); }
+a { color: var(--accent); }
+a.button { color: var(--text); }
+#game { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; display: none; background: #000; }
+progress { width: 100%; margin-top: 10px; }

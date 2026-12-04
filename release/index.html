@@ -4,55 +4,38 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Source Web Launcher</title>
-<style>
-  :root { --bg: #111418; --panel: #1b2027; --line: #2c333d; --text: #e7ebf0; --dim: #9aa5b1; --accent: #4fa3ff; --warn: #f0b14a; --bad: #ff6b6b; }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, sans-serif; }
-  main { max-width: 640px; margin: 0 auto; padding: 48px 16px; }
-  h1 { font-size: 22px; margin: 0 0 4px; }
-  p { margin: 6px 0; color: var(--dim); }
-  section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px; margin-top: 18px; }
-  h2 { font-size: 15px; margin: 0 0 10px; }
-  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
-  button, label.button, select { font: inherit; color: var(--text); background: #252c35; border: 1px solid var(--line); border-radius: 7px; padding: 8px 14px; cursor: pointer; }
-  button.primary { background: var(--accent); border-color: var(--accent); color: #06111f; font-weight: 600; }
-  button:disabled { opacity: .45; cursor: default; }
-  input[type=file] { display: none; }
-  #status { margin-top: 10px; min-height: 1.4em; }
-  .warn { color: var(--warn); } .bad { color: var(--bad); }
-  small { color: var(--dim); }
-  a { color: var(--accent); }
-  #game { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; display: none; background: #000; }
-  progress { width: 100%; }
-</style>
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
 <main id="ui">
-  <h1>Source Web Launcher</h1>
+  <div class="row spread">
+    <h1>Source Web Launcher</h1>
+    <a class="button" href="pack.html" title="Pack your install into one file you can open here next time">Make a .srcpack</a>
+  </div>
   <p>Runs Portal or Portal 2 in the browser from a copy you own. Your game files stay on your computer; nothing is uploaded.</p>
 
   <section>
     <h2>1. Your game</h2>
     <div class="row">
-      <label class="button" for="folder">Pick install folder</label>
-      <input type="file" id="folder" webkitdirectory multiple>
+      <button id="folder">Pick install folder</button>
+      <button id="again" hidden></button>
       <label class="button" for="pack">Open .srcpack file</label>
       <input type="file" id="pack" accept=".srcpack">
+      <input type="file" id="folderInput" webkitdirectory multiple>
     </div>
-    <p><small>The install folder is the one Steam made, such as <code>steamapps/common/Portal 2</code>. Linux or Windows installs both
-      work; a Windows install also needs the game's Linux libraries once (step 2).</small></p>
+    <p><small>The install folder is the one Steam made, such as <code>steamapps/common/Portal 2</code> (picking <code>steamapps/common</code>
+      works too). Linux or Windows installs both work; a Windows install also needs the game's Linux libraries once (step 2).</small></p>
     <div id="status"></div>
   </section>
 
   <section id="libBox" hidden>
     <h2>2. Linux libraries</h2>
     <p>This install has no Linux libraries (Windows installs don't). The page translates the game's Linux libraries, so download
-      them once with Steam: open <a id="console" href="steam://open/console">Steam's console</a>, run
-      <code id="depotCmd"></code>, wait for "Depot download complete", then pick the folder it names
-      (<code id="depotDir"></code>).</p>
+      them once with Steam: open <a href="steam://open/console">Steam's console</a>, run <code id="depotCmd"></code>, wait for
+      "Depot download complete", then pick the folder it names (<code id="depotDir"></code>).</p>
     <div class="row">
-      <label class="button" for="libs">Pick the depot folder</label>
-      <input type="file" id="libs" webkitdirectory multiple>
+      <button id="libs">Pick the depot folder</button>
+      <input type="file" id="libsInput" webkitdirectory multiple>
     </div>
     <p><small>They're kept in this browser, so this is needed once per game.</small></p>
   </section>
@@ -61,138 +44,70 @@
     <h2>3. Play</h2>
     <div class="row">
       <select id="which"></select>
-      <input id="map" placeholder="start map (empty: menu)" title="Map to start on. Portal's menu isn't drawn yet, so it starts in a map." style="font: inherit; color: var(--text); background: #252c35; border: 1px solid var(--line); border-radius: 7px; padding: 8px 10px; width: 14em">
+      <input id="map" placeholder="start map (empty: menu)" title="Map to start on. Portal's menu isn't drawn yet, so it starts in a map.">
       <button class="primary" id="start">Start</button>
-      <button id="save" title="Writes the picked folder into one file you can open next time">Save as .srcpack</button>
     </div>
-    <progress id="saving" hidden></progress>
   </section>
 </main>
 <iframe id="game" allow="fullscreen; pointer-lock; gamepad" allowfullscreen></iframe>
 
 <script type="module">
-import { GAMES, wanted, detect, missingLibraries, findLibraries, packHeader, headerLength, readHeader } from './files.js';
+import { GAMES } from './files.js';
+import { pickInstall, rememberedInstall, reopenInstall, openPack, loadLibs, libsMissing, pickLibs, makeSource, isolate } from './common.js';
 
 const $ = (id) => document.getElementById(id);
 const status = (text, cls) => { $('status').textContent = text; $('status').className = cls || ''; };
-
-// Threads need cross-origin isolation; on a host that doesn't send the headers, the service worker adds them after one reload
-if (!crossOriginIsolated) {
-  if (!('serviceWorker' in navigator)) status('This browser can\'t run the engine here: serve the folder over http(s), not file://.', 'bad');
-  else navigator.serviceWorker.register('./coi-sw.js').then(() => {
-    if (!sessionStorage.getItem('coiReloaded')) { sessionStorage.setItem('coiReloaded', '1'); location.reload(); }
-    else status('The page isn\'t cross-origin isolated, so the engine can\'t start. Serve it over http(s) from a regular static server.', 'bad');
-  }, (err) => status('Service worker failed: ' + err.message, 'bad'));
-}
-
-// Reads one piece of a Blob synchronously: the engine reads files in the middle of a frame, and on the main thread only text-mode sync
-// XHR can do that. A leading pad byte keeps a byte order mark at the piece's start from switching the decoding.
-const PAD = new Blob([new Uint8Array([46])]);
-function readSync(blob) {
-  const url = URL.createObjectURL(new Blob([PAD, blob]));
-  try {
-    const x = new XMLHttpRequest();
-    x.open('GET', url, false); x.overrideMimeType('text/plain; charset=x-user-defined'); x.send();
-    const t = x.responseText, a = new Uint8Array(t.length - 1);
-    for (let k = 0; k < a.length; k++) a[k] = t.charCodeAt(k + 1) & 255;
-    return a;
-  } finally { URL.revokeObjectURL(url); }
-}
-const CHUNK = 1 << 20; // as webtest/pre.js
-
-// The picked game files: paths and blobOf(path); the Linux libraries a Windows install lacks come from libs (kept in IndexedDB)
+const START = { portal: 'testchmb_a_00', portal2: 'sp_a1_intro1' };
 let picked = null, libs = new Map();
 
-// Libraries picked from a depot are stored per game, so a Windows install needs the download only once
-const db = new Promise((ok) => { const r = indexedDB.open('source-web', 1); r.onupgradeneeded = () => r.result.createObjectStore('libraries'); r.onsuccess = () => ok(r.result); r.onerror = () => ok(null); });
-async function loadLibs(game) {
-  const d = await db; if (!d) return new Map();
-  return new Promise((ok) => { const r = d.transaction('libraries').objectStore('libraries').get(game); r.onsuccess = () => ok(new Map(Object.entries(r.result || {}))); r.onerror = () => ok(new Map()); });
-}
-async function saveLibs(game, map) {
-  const d = await db; if (!d) return;
-  await new Promise((ok) => { const t = d.transaction('libraries', 'readwrite'); t.objectStore('libraries').put(Object.fromEntries(map), game); t.oncomplete = ok; t.onerror = ok; });
-}
+isolate().then((err) => { if (err) status(err, err === 'Reloading...' ? '' : 'bad'); });
 
-// A source for the game page: list [[path, size]...] of the files it mounts, chunk() and url() to read them (webtest/pre.js)
-function makeSource(game) {
-  const blobOf = (p) => libs.get(p) || picked.blobOf(p);
-  const entries = picked.paths.filter((p) => wanted(game, p)).concat(Array.from(libs.keys()).filter((p) => !picked.paths.includes(p))).map((p) => [p, blobOf(p).size]);
-  const sizes = new Map(entries), urls = new Map();
-  return {
-    game, list: entries.filter(([p]) => !GAMES[game].libraries.includes(p)), entries, blobOf,
-    chunk(path, idx) { const b = blobOf(path); return readSync(b.slice(idx * CHUNK, Math.min(b.size, idx * CHUNK + CHUNK))); },
-    url(path) { if (!sizes.has(path)) return 'data:,'; if (!urls.has(path)) urls.set(path, URL.createObjectURL(blobOf(path))); return urls.get(path); },
-  };
-}
-
-const START = { portal: 'testchmb_a_00', portal2: 'sp_a1_intro1' };
 async function check() {
   const game = $('which').value, G = GAMES[game];
   $('map').value = START[game] || '';
   libs = await loadLibs(game);
-  const miss = missingLibraries(game, picked.paths.concat(Array.from(libs.keys())));
+  const miss = libsMissing(game, picked, libs);
   $('libBox').hidden = !miss.length;
   $('start').disabled = !!miss.length;
-  $('save').hidden = !picked.canSave || !!miss.length;
   if (miss.length) {
     $('depotCmd').textContent = 'download_depot ' + G.appid + ' ' + G.linuxDepot;
     $('depotDir').textContent = 'steamapps/content/app_' + G.appid + '/depot_' + G.linuxDepot;
-    status(G.title + ' found, without its Linux libraries.', 'warn');
-  } else status(G.title + ' found' + (libs.size && !picked.paths.some((p) => G.libraries.includes(p)) ? ', with the Linux libraries kept from before.' : '.'));
+    status(G.title + ' found in "' + picked.name + '", without its Linux libraries.', 'warn');
+  } else status(G.title + ' found in "' + picked.name + '": ' + picked.paths.length + ' files.');
 }
 
-function offerGames(games) {
+async function use(p) {
+  if (!p) return;
+  picked = p;
   $('which').innerHTML = '';
-  for (const g of games) { const o = document.createElement('option'); o.value = g; o.textContent = GAMES[g].title; $('which').append(o); }
+  for (const g of p.games) { const o = document.createElement('option'); o.value = g; o.textContent = GAMES[g].title; $('which').append(o); }
+  $('which').disabled = p.games.length < 2;
   $('startBox').hidden = false;
-  $('which').disabled = games.length < 2;
-  $('which').onchange = check; check();
-}
-
-$('folder').onchange = () => {
-  const files = Array.from($('folder').files);
-  if (!files.length) return;
-  // Paths come as "<picked folder>/<path>"; the picked folder may be steamapps/common or the install itself
-  const rel = files.map((f) => f.webkitRelativePath.split('/').slice(1).join('/'));
-  let base = '';
-  const info = rel.find((p) => /(^|\/)(portal2|portal)\/gameinfo\.txt$/.test(p));
-  if (info) base = info.replace(/(portal2|portal)\/gameinfo\.txt$/, '');
-  const byPath = new Map();
-  rel.forEach((p, i) => { if (p.startsWith(base)) byPath.set(p.slice(base.length), files[i]); });
-  const paths = Array.from(byPath.keys()), games = detect(paths);
-  if (!games.length) { status('No Portal or Portal 2 install in that folder (no portal/gameinfo.txt or portal2/gameinfo.txt).', 'bad'); $('startBox').hidden = $('libBox').hidden = true; return; }
-  picked = { paths, blobOf: (p) => byPath.get(p), canSave: true };
-  offerGames(games);
-};
-
-$('pack').onchange = async () => {
-  const file = $('pack').files[0];
-  if (!file) return;
-  try {
-    const first = new Uint8Array(await file.slice(0, 12).arrayBuffer());
-    const header = readHeader(new Uint8Array(await file.slice(0, headerLength(first)).arrayBuffer()));
-    const where = new Map(header.files.map(([p, size, at]) => [p, [at, size]]));
-    picked = { paths: header.files.map((f) => f[0]), blobOf: (p) => { const [at, size] = where.get(p); return file.slice(at, at + size); }, canSave: false };
-    offerGames([header.game]);
-  } catch (err) { status('Can\'t read that pack: ' + err.message, 'bad'); }
-};
-
-// The downloaded depot: the libraries are at the same paths as in a Linux install
-$('libs').onchange = async () => {
-  const files = Array.from($('libs').files), game = $('which').value;
-  if (!files.length) return;
-  const found = findLibraries(game, files.map((f) => f.webkitRelativePath));
-  const map = await loadLibs(game);
-  found.forEach(([lib, i]) => map.set(lib, files[i]));
-  if (!found.length) { status('No ' + GAMES[game].title + ' Linux libraries in that folder. Pick the depot_' + GAMES[game].linuxDepot + ' folder.', 'bad'); return; }
-  await saveLibs(game, map);
   await check();
+}
+const failed = (err) => { status(err.message || String(err), 'bad'); };
+const progress = (n, text) => status(text);
+
+$('folder').onclick = () => pickInstall(progress, $('folderInput')).then(use, failed);
+$('pack').onchange = () => { const f = $('pack').files[0]; $('pack').value = ''; if (f) openPack(f).then(use, (err) => failed(new Error('Can\'t read that pack: ' + err.message))); };
+$('which').onchange = check;
+$('libs').onclick = async () => {
+  const game = $('which').value, n = await pickLibs(game, $('libsInput')).catch((err) => { failed(err); return -1; });
+  if (n === 0) status('No ' + GAMES[game].title + ' Linux libraries in that folder. Pick the depot_' + GAMES[game].linuxDepot + ' folder.', 'bad');
+  else if (n > 0) await check();
 };
+
+// The folder picked on an earlier visit: one click (the browser asks to allow reading it again)
+rememberedInstall().then((h) => {
+  if (!h) return;
+  $('again').textContent = 'Use "' + h.name + '" again';
+  $('again').hidden = false;
+  $('again').onclick = () => reopenInstall(h, progress).then(use, failed);
+});
 
 $('start').onclick = () => {
   const game = $('which').value;
-  window.P2SOURCE = makeSource(game);
+  window.P2SOURCE = makeSource(game, picked, libs);
   // the game page reads window.parent.P2SOURCE (webtest/pre.js); Portal 2 runs its own translated server and client
   const map = $('map').value.trim().replace(/[^a-z0-9_]/gi, '');
   const args = (game === 'portal' ? '?game=portal' : '?server&client&clientframe&clientview') + (map ? '&map=' + map : '');
@@ -201,23 +116,6 @@ $('start').onclick = () => {
   frame.style.display = 'block';
   frame.src = 'hl2_launcher.html' + args;
   frame.focus();
-};
-
-// Writes the picked folder as one pack (Chromium's file save picker; elsewhere, pack.mjs does the same from a terminal)
-$('save').onclick = async () => {
-  if (!window.showSaveFilePicker) { status('This browser can\'t save large files from a page. Use pack.mjs instead (see the README).', 'warn'); return; }
-  const game = $('which').value, src = makeSource(game), entries = src.entries.slice().sort((x, y) => x[0] < y[0] ? -1 : 1);
-  let handle;
-  try { handle = await showSaveFilePicker({ suggestedName: game + '.srcpack', types: [{ description: 'Source pack', accept: { 'application/octet-stream': ['.srcpack'] } }] }); } catch (err) { return; }
-  const out = await handle.createWritable(), { head } = packHeader(game, entries), total = entries.reduce((n, e) => n + e[1], 0);
-  const bar = $('saving'); bar.hidden = false; bar.max = total; bar.value = 0;
-  try {
-    await out.write(head);
-    for (const [p] of entries) { const f = src.blobOf(p); await out.write(f); bar.value += f.size; }
-    await out.close();
-    status('Saved ' + handle.name + ' (' + (total / 2 ** 30).toFixed(2) + ' GB). Open it next time instead of the folder.');
-  } catch (err) { status('Saving failed: ' + err.message, 'bad'); try { await out.abort(); } catch (e) {} }
-  bar.hidden = true;
 };
 </script>
 </body>

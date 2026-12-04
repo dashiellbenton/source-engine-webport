@@ -58,12 +58,14 @@ var P2SOURCE = typeof window !== 'undefined' && window.parent !== window && (fun
 // Where the page's own files are (the lifter's sources), so the release works from any folder of a static server
 var P2_BASE = typeof location !== 'undefined' ? location.href.replace(/[?#].*$/, '').replace(/\/[^\/]*$/, '') : '';
 if (P2SOURCE && typeof XMLHttpRequest !== 'undefined') {
-  // The game's libraries (/p1/bin/..., /p2/.../*.so) come from the picked files; the lifter's sources from beside the page
+  // The game's libraries (/p1/bin/..., /p2/.../*.so) come from the picked files; the page's own files from beside the page
   var plainOpen = XMLHttpRequest.prototype.open;
   XMLHttpRequest.prototype.open = function (method, url) {
     var args = Array.prototype.slice.call(arguments);
     if (typeof url === 'string' && url.indexOf(P2_FILES) === 0) args[1] = P2SOURCE.url(decodeURI(url.slice(P2_FILES.length)));
-    else if (typeof url === 'string' && url.indexOf('/lifter/') === 0) args[1] = P2_BASE + url;
+    // the page's own files (/lifter/..., /lifted_shaders.json) are named from the server's root; the release may sit in a folder
+    // (GitHub Pages: /<repository>/)
+    else if (typeof url === 'string' && url[0] === '/' && url[1] !== '/') args[1] = P2_BASE + url;
     return plainOpen.apply(this, args);
   };
 }

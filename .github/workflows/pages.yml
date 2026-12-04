@@ -1,4 +1,5 @@
-# Builds the web release (release/build.sh) and publishes it to GitHub Pages. Pull requests build only; pushes to main also deploy.
+# Builds the web release (release/build.sh) and publishes it to GitHub Pages when main changes, or by hand (Actions, Run workflow).
+# Pull requests don't build, to save Actions minutes: test a change locally with release/build.sh first.
 # Pages can't send the cross-origin isolation headers the engine's threads need; the launcher's service worker (release/coi-sw.js)
 # adds them. No game files are built or published: players pick their own install in the page.
 name: Build and deploy to GitHub Pages
@@ -6,7 +7,6 @@ name: Build and deploy to GitHub Pages
 on:
   push:
     branches: [main]
-  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -59,7 +59,6 @@ jobs:
           path: dist/source-web
 
   deploy:
-    if: github.event_name != 'pull_request'
     needs: build
     runs-on: ubuntu-latest
     environment:

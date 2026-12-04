@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Make a Source Pack</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <div class="row spread">
+    <h1>Make a .srcpack</h1>
+    <a class="button" href="./">Back to the launcher</a>
+  </div>
+  <p>Packs your install into one file. The launcher opens it in a moment instead of reading thousands of files, and it already holds the
+    Linux libraries. It's a copy of your own game files: keep it to yourself.</p>
+
+  <section>
+    <h2>1. Your game</h2>
+    <div class="row">
+      <button id="folder">Pick install folder</button>
+      <input type="file" id="folderInput" webkitdirectory multiple>
+    </div>
+    <div id="status"></div>
+  </section>
+
+  <section id="libBox" hidden>
+    <h2>2. Linux libraries</h2>
+    <p>This install has no Linux libraries (Windows installs don't). Open <a href="steam://open/console">Steam's console</a>, run
+      <code id="depotCmd"></code>, then pick the folder it names (<code id="depotDir"></code>).</p>
+    <div class="row">
+      <button id="libs">Pick the depot folder</button>
+      <input type="file" id="libsInput" webkitdirectory multiple>
+    </div>
+  </section>
+
+  <section id="saveBox" hidden>
+    <h2>3. Save</h2>
+    <div class="row">
+      <select id="which"></select>
+      <button class="primary" id="save">Save .srcpack</button>
+    </div>
+    <progress id="bar" hidden></progress>
+    <p id="noSave" hidden class="warn">This browser can't save large files from a page. Use a Chromium-based browser, or the terminal
+      tool: <code>node pack.mjs "&lt;install folder&gt;" game.srcpack</code> (add <code>--libs "&lt;depot folder&gt;"</code> for a Windows
+      install), which is in the release zip.</p>
+  </section>
+</main>
+
+<script type="module">
+import { GAMES, packHeader } from './files.js';
+import { pickInstall, loadLibs, libsMissing, pickLibs, makeSource } from './common.js';
+
+const $ = (id) => document.getElementById(id);
+const status = (text, cls) => { $('status').textContent = text; $('status').className = cls || ''; };
+let picked = null, libs = new Map();
+
+async function check() {
+  const game = $('which').value, G = GAMES[game];
+  libs = await loadLibs(game);
+  const miss = libsMissing(game, picked, libs);
+  $('libBox').hidden = !miss.length;
+  $('save').disabled = !!miss.length || !window.showSaveFilePicker;
+  $('noSave').hidden = !!window.showSaveFilePicker;
+  $('depotCmd').textContent = 'download_depot ' + G.appid + ' ' + G.linuxDepot;
+  $('depotDir').textContent = 'steamapps/content/app_' + G.appid + '/depot_' + G.linuxDepot;
+  status(G.title + ' found in "' + picked.name + '"' + (miss.length ? ', without its Linux libraries.' : '.'), miss.length ? 'warn' : '');
+}
+
+$('folder').onclick = () => pickInstall((n, text) => status(text), $('folderInput')).then(async (p) => {
+  if (!p) return;
+  picked = p;
+  $('which').innerHTML = '';
+  for (const g of p.games) { const o = document.createElement('option'); o.value = g; o.textContent = GAMES[g].title; $('which').append(o); }
+  $('saveBox').hidden = false;
+  await check();
+}, (err) => status(err.message, 'bad'));
+$('which').onchange = check;
+$('libs').onclick = async () => {
+  const game = $('which').value, n = await pickLibs(game, $('libsInput')).catch(() => -1);
+  if (n === 0) status('No ' + GAMES[game].title + ' Linux libraries in that folder. Pick the depot_' + GAMES[game].linuxDepot + ' folder.', 'bad');
+  else if (n > 0) await check();
+};
+
+// Written straight to the chosen file: the header (it lists every file with its offset), then each file in order
+$('save').onclick = async () => {
+  const game = $('which').value, src = makeSource(game, picked, libs), entries = src.entries.slice().sort((x, y) => (x[0] < y[0] ? -1 : 1));
+  let handle;
+  try { handle = await showSaveFilePicker({ suggestedName: game + '.srcpack', types: [{ description: 'Source pack', accept: { 'application/octet-stream': ['.srcpack'] } }] }); } catch (err) { return; }
+  const out = await handle.createWritable(), { head } = packHeader(game, entries), total = entries.reduce((n, e) => n + e[1], 0);
+  const bar = $('bar'); bar.hidden = false; bar.max = total; bar.value = 0;
+  $('save').disabled = true;
+  try {
+    await out.write(head);
+    for (const [p] of entries) { const f = src.blobOf(p); await out.write(f); bar.value += f.size; status('Writing ' + handle.name + ': ' + (bar.value / 2 ** 30).toFixed(2) + ' of ' + (total / 2 ** 30).toFixed(2) + ' GB'); }
+    await out.close();
+    status('Saved ' + handle.name + ' (' + (total / 2 ** 30).toFixed(2) + ' GB). Open it in the launcher with "Open .srcpack file".');
+  } catch (err) { status('Saving failed: ' + err.message, 'bad'); try { await out.abort(); } catch (e) { /* closed */ } }
+  bar.hidden = true; $('save').disabled = false;
+};
+</script>
+</body>
+</html>
