@@ -1,0 +1,53 @@
+# Dependencies and local environments
+node_modules/
+.venv-ghidra/
+__pycache__/
+*.pyc
+
+# Build output
+*.wasm
+engine-src/build/
+engine-src/.waf3-*/
+engine-src/.lock-waf*
+bridge/out/
+webtest/out/
+lifter/test/out/
+tools/skel/bin/
+tools/skel/obj/
+tools/smolv2spv
+
+# Logs and test output
+logs/
+*.log
+.playwright-mcp/
+
+# Reverse-engineering material made from the game's own files (dev reference only, never published)
+recon/
+
+# Working notes for the people and agents doing the port
+HANDOFF.md
+WEBPORT_GUIDE.md
+PORT_STATE.md
+status/
+.claude/
+
+# Game data: nothing from Portal 2 or its mods is ever published (demos, maps, packs, models, sounds, binaries)
+*.dem
+*.bsp
+*.vpk
+*.mdl
+*.vtx
+*.vvd
+*.phy
+*.vtf
+*.vmt
+*.vcs
+*.nut
+*.so
+*.dll
+
+# Release builds (release/build.sh)
+dist/
+
+# Third-party checkout used by a local tool (tools/smolv2spv)
+tools/smol-v/
