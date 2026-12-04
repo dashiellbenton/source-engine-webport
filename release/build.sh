@@ -17,7 +17,7 @@ cp webtest/out/lifted_shaders.json webtest/out/lifted_shaders_p1.json webtest/ou
 cp lifter/lifter.js lifter/discover.js lifter/elf.js lifter/guest_runtime.js "$OUT/lifter/"
 cp lifter/node_modules/iced-x86/iced_x86.js lifter/node_modules/iced-x86/iced_x86_bg.wasm lifter/node_modules/iced-x86/LICENSE.txt lifter/node_modules/iced-x86/package.json "$OUT/lifter/node_modules/iced-x86/"
 # the launcher, the pack tool and the notes
-cp release/index.html release/files.js release/coi-sw.js release/pack.mjs release/package.json "$OUT/"
+cp release/index.html release/pack.html release/style.css release/common.js release/files.js release/coi-sw.js release/pack.mjs release/package.json "$OUT/"
 cp README.md "$OUT/README.md"
 
 # nothing from a game install may be in here
