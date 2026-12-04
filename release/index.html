@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Source Web Launcher</title>
+<style>
+  :root { --bg: #111418; --panel: #1b2027; --line: #2c333d; --text: #e7ebf0; --dim: #9aa5b1; --accent: #4fa3ff; --warn: #f0b14a; --bad: #ff6b6b; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, sans-serif; }
+  main { max-width: 640px; margin: 0 auto; padding: 48px 16px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  p { margin: 6px 0; color: var(--dim); }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px; margin-top: 18px; }
+  h2 { font-size: 15px; margin: 0 0 10px; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  button, label.button, select { font: inherit; color: var(--text); background: #252c35; border: 1px solid var(--line); border-radius: 7px; padding: 8px 14px; cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #06111f; font-weight: 600; }
+  button:disabled { opacity: .45; cursor: default; }
+  input[type=file] { display: none; }
+  #status { margin-top: 10px; min-height: 1.4em; }
+  .warn { color: var(--warn); } .bad { color: var(--bad); }
+  small { color: var(--dim); }
+  #game { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; display: none; background: #000; }
+  progress { width: 100%; }
+</style>
+</head>
+<body>
+<main id="ui">
+  <h1>Source Web Launcher</h1>
+  <p>Runs Portal or Portal 2 in the browser from a copy you own. Your game files stay on your computer; nothing is uploaded.</p>
+
+  <section>
+    <h2>1. Your game</h2>
+    <div class="row">
+      <label class="button" for="folder">Pick install folder</label>
+      <input type="file" id="folder" webkitdirectory multiple>
+      <label class="button" for="pack">Open .srcpack file</label>
+      <input type="file" id="pack" accept=".srcpack">
+    </div>
+    <p><small>The install folder is the one Steam made, such as <code>steamapps/common/Portal 2</code>. It must be the Linux version
+      (the page translates the game's Linux libraries).</small></p>
+    <div id="status"></div>
+  </section>
+
+  <section id="startBox" hidden>
+    <h2>2. Play</h2>
+    <div class="row">
+      <select id="which"></select>
+      <input id="map" placeholder="start map (empty: menu)" title="Map to start on. Portal's menu isn't drawn yet, so it starts in a map." style="font: inherit; color: var(--text); background: #252c35; border: 1px solid var(--line); border-radius: 7px; padding: 8px 10px; width: 14em">
+      <button class="primary" id="start">Start</button>
+      <button id="save" title="Writes the picked folder into one file you can open next time">Save as .srcpack</button>
+    </div>
+    <progress id="saving" hidden></progress>
+  </section>
+</main>
+<iframe id="game" allow="fullscreen; pointer-lock; gamepad" allowfullscreen></iframe>
+
+<script type="module">
+import { GAMES, wanted, detect, missingLibraries, packHeader, headerLength, readHeader } from './files.js';
+
+const $ = (id) => document.getElementById(id);
+const status = (text, cls) => { $('status').textContent = text; $('status').className = cls || ''; };
+
+// Threads need cross-origin isolation; on a host that doesn't send the headers, the service worker adds them after one reload
+if (!crossOriginIsolated) {
+  if (!('serviceWorker' in navigator)) status('This browser can\'t run the engine here: serve the folder over http(s), not file://.', 'bad');
+  else navigator.serviceWorker.register('./coi-sw.js').then(() => {
+    if (!sessionStorage.getItem('coiReloaded')) { sessionStorage.setItem('coiReloaded', '1'); location.reload(); }
+    else status('The page isn\'t cross-origin isolated, so the engine can\'t start. Serve it over http(s) from a regular static server.', 'bad');
+  }, (err) => status('Service worker failed: ' + err.message, 'bad'));
+}
+
+// Reads one piece of a Blob synchronously: the engine reads files in the middle of a frame, and on the main thread only text-mode sync
+// XHR can do that. A leading pad byte keeps a byte order mark at the piece's start from switching the decoding.
+const PAD = new Blob([new Uint8Array([46])]);
+function readSync(blob) {
+  const url = URL.createObjectURL(new Blob([PAD, blob]));
+  try {
+    const x = new XMLHttpRequest();
+    x.open('GET', url, false); x.overrideMimeType('text/plain; charset=x-user-defined'); x.send();
+    const t = x.responseText, a = new Uint8Array(t.length - 1);
+    for (let k = 0; k < a.length; k++) a[k] = t.charCodeAt(k + 1) & 255;
+    return a;
+  } finally { URL.revokeObjectURL(url); }
+}
+const CHUNK = 1 << 20; // as webtest/pre.js
+
+// A source: game, list [[path, size]...], blob(path) -> Blob of that file
+let source = null, folderFiles = null;
+
+function makeSource(game, entries, blobOf) {
+  const sizes = new Map(entries), urls = new Map();
+  return {
+    game, list: entries.filter(([p]) => !GAMES[game].libraries.includes(p)),
+    chunk(path, idx) { const b = blobOf(path); return readSync(b.slice(idx * CHUNK, Math.min(b.size, idx * CHUNK + CHUNK))); },
+    url(path) { if (!sizes.has(path)) return 'data:,'; if (!urls.has(path)) urls.set(path, URL.createObjectURL(blobOf(path))); return urls.get(path); },
+  };
+}
+
+function offerGames(games, paths) {
+  $('which').innerHTML = '';
+  for (const g of games) { const o = document.createElement('option'); o.value = g; o.textContent = GAMES[g].title; $('which').append(o); }
+  $('startBox').hidden = false;
+  $('which').disabled = games.length < 2;
+  const START = { portal: 'testchmb_a_00', portal2: 'sp_a1_intro1' };
+  const check = () => { $('map').value = START[$('which').value] || ''; const miss = missingLibraries($('which').value, paths); if (miss.length) status('Missing the Linux libraries ' + miss.join(', ') + '. Switch the game to its Linux version in Steam (no Proton) and let it update.', 'warn'); else status(GAMES[$('which').value].title + ' found.'); };
+  $('which').onchange = check; check();
+}
+
+$('folder').onchange = () => {
+  const files = Array.from($('folder').files);
+  if (!files.length) return;
+  // Paths come as "<picked folder>/<path>"; the picked folder may be steamapps/common or the install itself
+  const rel = files.map((f) => f.webkitRelativePath.split('/').slice(1).join('/'));
+  let base = '';
+  const info = rel.find((p) => /(^|\/)(portal2|portal)\/gameinfo\.txt$/.test(p));
+  if (info) base = info.replace(/(portal2|portal)\/gameinfo\.txt$/, '');
+  folderFiles = new Map();
+  rel.forEach((p, i) => { if (p.startsWith(base)) folderFiles.set(p.slice(base.length), files[i]); });
+  const paths = Array.from(folderFiles.keys()), games = detect(paths);
+  if (!games.length) { status('No Portal or Portal 2 install in that folder (no portal/gameinfo.txt or portal2/gameinfo.txt).', 'bad'); $('startBox').hidden = true; return; }
+  $('save').hidden = false;
+  source = (game) => makeSource(game, paths.filter((p) => wanted(game, p)).map((p) => [p, folderFiles.get(p).size]), (p) => folderFiles.get(p));
+  offerGames(games, paths);
+};
+
+$('pack').onchange = async () => {
+  const file = $('pack').files[0];
+  if (!file) return;
+  try {
+    const first = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+    const header = readHeader(new Uint8Array(await file.slice(0, headerLength(first)).arrayBuffer()));
+    const where = new Map(header.files.map(([p, size, at]) => [p, [at, size]]));
+    folderFiles = null; $('save').hidden = true;
+    source = (game) => makeSource(game, header.files.map(([p, size]) => [p, size]), (p) => { const [at, size] = where.get(p); return file.slice(at, at + size); });
+    offerGames([header.game], header.files.map((f) => f[0]));
+  } catch (err) { status('Can\'t read that pack: ' + err.message, 'bad'); }
+};
+
+$('start').onclick = () => {
+  const game = $('which').value;
+  window.P2SOURCE = source(game);
+  // the game page reads window.parent.P2SOURCE (webtest/pre.js); Portal 2 runs its own translated server and client
+  const map = $('map').value.trim().replace(/[^a-z0-9_]/gi, '');
+  const args = (game === 'portal' ? '?game=portal' : '?server&client&clientframe&clientview') + (map ? '&map=' + map : '');
+  $('ui').hidden = true;
+  const frame = $('game');
+  frame.style.display = 'block';
+  frame.src = 'hl2_launcher.html' + args;
+  frame.focus();
+};
+
+// Writes the picked folder as one pack (Chromium's file save picker; elsewhere, pack.mjs does the same from a terminal)
+$('save').onclick = async () => {
+  if (!window.showSaveFilePicker) { status('This browser can\'t save large files from a page. Use pack.mjs instead (see the README).', 'warn'); return; }
+  const game = $('which').value, entries = Array.from(folderFiles.keys()).filter((p) => wanted(game, p)).sort().map((p) => [p, folderFiles.get(p).size]);
+  let handle;
+  try { handle = await showSaveFilePicker({ suggestedName: game + '.srcpack', types: [{ description: 'Source pack', accept: { 'application/octet-stream': ['.srcpack'] } }] }); } catch (err) { return; }
+  const out = await handle.createWritable(), { head } = packHeader(game, entries), total = entries.reduce((n, e) => n + e[1], 0);
+  const bar = $('saving'); bar.hidden = false; bar.max = total; bar.value = 0;
+  try {
+    await out.write(head);
+    for (const [p] of entries) { const f = folderFiles.get(p); await out.write(f); bar.value += f.size; }
+    await out.close();
+    status('Saved ' + handle.name + ' (' + (total / 2 ** 30).toFixed(2) + ' GB). Open it next time instead of the folder.');
+  } catch (err) { status('Saving failed: ' + err.message, 'bad'); try { await out.abort(); } catch (e) {} }
+  bar.hidden = true;
+};
+</script>
+</body>
+</html>

@@ -1,0 +1,6 @@
+# Walk forward HOLD seconds (1.6) with real key input and report the rendered view's per-frame movement between FROM and TO ms after key
+# down (700, 1500): frames, mean step (units), spread (coefficient of variation; jerky movement is high), still frames, and ms from key
+# down until a frame moves half the mean step
+bash tools/p2/drive/ev.sh 'const T=__t; const me={s:[], t0:0}; globalThis.__sm=me; let last=null; const f=(ts)=>{ if(globalThis.__sm!==me) return; const o=T.cview().origin; if(last && __sm.t0) __sm.s.push([ts-__sm.t0, Math.hypot(o[0]-last[0],o[1]-last[1])]); last=o; if(!__sm.t0 || ts-__sm.t0<3000) requestAnimationFrame(f); }; requestAnimationFrame(f); document.addEventListener("keydown", ()=>{ if(!__sm.t0) __sm.t0=performance.now(); }, {once:true, capture:true}); return 1' >/dev/null
+curl -s "127.0.0.1:8799/key?down=w" >/dev/null; sleep ${HOLD:-1.6}; curl -s "127.0.0.1:8799/key?up=w" >/dev/null; sleep 0.3
+bash tools/p2/drive/ev.sh "const all=__sm.s, s=all.filter(x=>x[0]>${FROM:-700} && x[0]<${TO:-1500}).map(x=>x[1]); const m=s.reduce((a,b)=>a+b,0)/s.length; const sd=Math.sqrt(s.reduce((a,b)=>a+(b-m)*(b-m),0)/s.length); const first=(all.find(x=>x[1]>m*0.5)||[NaN])[0]; return JSON.stringify({frames:s.length, mean:+m.toFixed(2), cv:+(sd/m).toFixed(2), still:s.filter(x=>x<0.01).length, startMs:Math.round(first)})"

@@ -1,0 +1,2 @@
+<!doctype html><meta charset="utf-8"><title>Lifter browser check</title><pre id="o"></pre>
+<script>const w = new Worker('/test/browser/worker.js'); w.onmessage = (e) => { document.getElementById('o').textContent += e.data + '\n'; }; w.onerror = (e) => { document.getElementById('o').textContent += 'worker error ' + e.message + '\n'; };</script>

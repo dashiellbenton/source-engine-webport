@@ -1,0 +1,49 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Lift Test</title>
+<!-- Local test: can a browser lift a whole game library off the main thread? ?file= picks it. Results print here and in window.__lift. -->
+<pre id="out">starting
+</pre>
+<script>
+var src = `
+var ORIGIN = '';
+var sources = { 'iced-x86': '/lifter/node_modules/iced-x86/iced_x86.js', './lifter.js': '/lifter/lifter.js', './discover.js': '/lifter/discover.js', './elf.js': '/lifter/elf.js' }, cache = {};
+function bin(u) { var x = new XMLHttpRequest(); x.open('GET', ORIGIN + u, false); x.responseType = 'arraybuffer'; x.send(); if (x.status !== 200) throw new Error(u + ' ' + x.status); return new Uint8Array(x.response); }
+function text(u) { var x = new XMLHttpRequest(); x.open('GET', ORIGIN + u, false); x.send(); if (x.status !== 200) throw new Error(u + ' ' + x.status); return x.responseText; }
+function req(name) {
+  if (name === 'util') return { TextDecoder: TextDecoder, TextEncoder: TextEncoder };
+  if (name === 'path') return { join: function () { return Array.prototype.join.call(arguments, '/'); } };
+  if (name === 'fs') return { readFileSync: function (p) { return bin(p); } };
+  if (cache[name]) return cache[name].exports;
+  var m = cache[name] = { exports: {} };
+  new Function('require', 'module', 'exports', '__dirname', 'process', text(sources[name]))(req, m, m.exports, '/lifter/node_modules/iced-x86', { argv: [] });
+  return m.exports;
+}
+onmessage = async function (ev) {
+  ORIGIN = ev.data.origin;
+  try {
+    var say = function (s) { postMessage({ line: s }); }, t = performance.now(), lap = function (n) { var d = Math.round(performance.now() - t); t = performance.now(); say(n + ': ' + d + ' ms'); return d; };
+    var L = req('./lifter.js'), raw = bin(ev.data.file); lap('load lifter and read ' + raw.length + ' bytes');
+    var lib = req('./elf.js').mapElf(raw, 0x10000000, function (n, weak) { return weak ? 0 : 0x7f000000; }); lap('map');
+    var functions = req('./discover.js').discover(lib.image, lib.pe).functions; lap('discover ' + functions.length + ' functions');
+    var image = { read: function (a, c) { var o = lib.pe.fileAt(a); return lib.image.slice(o, o + c); }, u32: lib.pe.u32 };
+    var mod = new L.Module(image, functions, { lookupBase: 0x20000000, x87Base: 0x1000, shared: true, sharedRegs: true });
+    var built = mod.build(); lap('build ' + (built.wasm.length / 1e6).toFixed(2) + ' MB wasm');
+    var compiled = await WebAssembly.compile(built.wasm); lap('compile');
+    var total = Math.round(performance.now());
+    postMessage({ done: true, wasmMB: built.wasm.length / 1e6, functions: functions.length, totalMs: total });
+  } catch (e) { postMessage({ error: String(e && e.stack || e) }); }
+};
+`;
+var out = document.getElementById('out'), file = (/[?&]file=([^&]+)/.exec(location.search) || [0, '/p2/portal2/bin/linux32/client.so'])[1];
+var w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+var ticks = 0, worst = 0, last = performance.now();
+var iv = setInterval(function () { var n = performance.now(); worst = Math.max(worst, n - last); last = n; ticks++; }, 50);
+w.onmessage = function (ev) {
+  var d = ev.data;
+  if (d.line) out.textContent += d.line + '\n';
+  if (d.error) { out.textContent += 'ERROR ' + d.error + '\n'; window.__lift = { error: d.error }; }
+  if (d.done) { clearInterval(iv); d.worstMainThreadStallMs = Math.round(worst); out.textContent += JSON.stringify(d) + '\n'; window.__lift = d; }
+};
+w.postMessage({ file: file, origin: location.origin });
+</script>

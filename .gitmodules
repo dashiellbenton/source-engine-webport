@@ -1,0 +1,6 @@
+[submodule "engine-src/thirdparty"]
+	path = engine-src/thirdparty
+	url = https://github.com/nillerusr/source-thirdparty
+[submodule "engine-src/lib"]
+	path = engine-src/lib
+	url = https://github.com/nillerusr/source-engine-libs.git
