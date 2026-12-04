@@ -1,0 +1,63 @@
+--- a/src/lib/libwebgl.js	2026-12-04 18:27:30.102098188 -0500
++++ b/src/lib/libwebgl.js	2026-12-04 18:27:30.103482383 -0500
+@@ -3314,6 +3314,7 @@
+   },
+ 
+   glGetShaderSource: (shader, bufSize, length, source) => {
++    if (!GL.shaders[shader]) { GL.recordError(0x501); return; }
+ #if GL_ASSERTIONS
+     GL.validateGLObjectID(GL.shaders, shader, 'glGetShaderSource', 'shader');
+ #endif
+@@ -3336,6 +3337,7 @@
+ 
+   glGetShaderInfoLog__deps: ['$stringToUTF8'],
+   glGetShaderInfoLog: (shader, maxLength, length, infoLog) => {
++    if (!GL.shaders[shader]) { GL.recordError(0x501); return; }
+ #if GL_ASSERTIONS
+     GL.validateGLObjectID(GL.shaders, shader, 'glGetShaderInfoLog', 'shader');
+ #endif
+@@ -3348,6 +3350,7 @@
+   },
+ 
+   glGetShaderiv: (shader, pname, p) => {
++    if (!GL.shaders[shader]) { GL.recordError(0x501); return; }
+     if (!p) {
+       // GLES2 specification does not specify how to behave if p is a null
+       // pointer. Since calling this function does not make sense if p == null,
+@@ -3384,6 +3387,7 @@
+   },
+ 
+   glGetProgramiv : (program, pname, p) => {
++    if (!GL.programs[program]) { GL.recordError(0x501); return; }
+     if (!p) {
+       // GLES2 specification does not specify how to behave if p is a null
+       // pointer. Since calling this function does not make sense if p == null,
+@@ -3559,6 +3563,7 @@
+   },
+ 
+   glGetProgramInfoLog: (program, maxLength, length, infoLog) => {
++    if (!GL.programs[program]) { GL.recordError(0x501); return; }
+ #if GL_ASSERTIONS
+     GL.validateGLObjectID(GL.programs, program, 'glGetProgramInfoLog', 'program');
+ #endif
+@@ -4160,18 +4165,9 @@
+ 
+   glMapBufferRange__deps: ['$emscriptenWebGLGetBufferBinding', '$emscriptenWebGLValidateMapBufferTarget', 'malloc'],
+   glMapBufferRange: (target, offset, length, access) => {
+-    if ((access & (0x1/*GL_MAP_READ_BIT*/ | 0x20/*GL_MAP_UNSYNCHRONIZED_BIT*/)) != 0) {
++    if ((access & (0x1/*GL_MAP_READ_BIT*/)) != 0) {
+       err("glMapBufferRange access does not support MAP_READ or MAP_UNSYNCHRONIZED");
+-      return 0;
+-    }
+-
+-    if ((access & 0x2/*GL_MAP_WRITE_BIT*/) == 0) {
+-      err("glMapBufferRange access must include MAP_WRITE");
+-      return 0;
+-    }
+-
+-    if ((access & (0x4/*GL_MAP_INVALIDATE_BUFFER_BIT*/ | 0x8/*GL_MAP_INVALIDATE_RANGE_BIT*/)) == 0) {
+-      err("glMapBufferRange access must include INVALIDATE_BUFFER or INVALIDATE_RANGE");
++      GL.recordError(0x501 /* GL_INVALID_VALUE */);
+       return 0;
+     }
+ 

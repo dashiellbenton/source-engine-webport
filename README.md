@@ -73,7 +73,9 @@ Requirements: Emscripten (the version in `tools/p2/rebuild.sh`), Node.js, Python
 
 - `release/build.sh` builds the engine and the page and writes `dist/source-web/` and `dist/source-web-<date>.zip`.
   `release/build.sh --no-engine` repackages the last build. Set `EMSDK_ENV` to your `emsdk_env.sh` (or have `emcc` on PATH) and
-  `SQUIRREL_DIR` to a checkout of [Squirrel](https://github.com/albertodemichelis/squirrel) (commit `f9267f2`).
+  `SQUIRREL_DIR` to a checkout of [Squirrel](https://github.com/albertodemichelis/squirrel) (commit `f9267f2`). Emscripten
+  4.0.9 needs the port's patch to its WebGL library first: `patch -p1 -d "<emsdk>/upstream/emscripten" < tools/emscripten/libwebgl-4.0.9.patch`
+  (without it the engine stops with "failed to lock vertex buffer").
 - `.github/workflows/pages.yml` does the same on GitHub: it builds every pull request and publishes `main` to GitHub Pages (enable
   Pages with "GitHub Actions" as the source in the repository's settings).
 - For development, `tools/p2/rebuild.sh` rebuilds the engine and the test page, and `webtest/serve.js` serves it with a local install
