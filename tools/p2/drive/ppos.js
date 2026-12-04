@@ -1,0 +1,1 @@
+(()=>{const m=Module.p2move, rt=m.rt, lo=m.lo; const g=rt.r32(lo+0x129801c), ed=rt.r32(g+0x58), p=rt.r32(ed+16+12); const f=[]; for(let o=0x1d4;o<0x1e0;o+=4) f.push(o.toString(16)+":"+rt.dv.getFloat32(p+o,true).toFixed(1)); return f.join(" ")})()
