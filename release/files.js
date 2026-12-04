@@ -12,12 +12,15 @@ export const GAMES = {
     roots: ['portal2', 'platform', 'update', 'portal2_dlc1', 'portal2_dlc2'],
     // the game's own Linux libraries, translated in the page
     libraries: ['bin/linux32/stdshader_dx9.so', 'bin/linux32/vscript.so', 'portal2/bin/linux32/server.so', 'portal2/bin/linux32/client.so'],
+    // a Windows install has the same game data but Windows binaries; the Linux ones are this Steam depot
+    appid: 620, linuxDepot: 624,
   },
   portal: {
     title: 'Portal',
     gameinfo: 'portal/gameinfo.txt',
     roots: ['portal', 'hl2', 'platform'],
     libraries: ['bin/stdshader_dx9.so'],
+    appid: 400, linuxDepot: 404,
   },
 };
 
@@ -41,6 +44,18 @@ export function detect(paths) {
 export function missingLibraries(game, paths) {
   const set = new Set(paths);
   return GAMES[game].libraries.filter((l) => !set.has(l));
+}
+
+// The game's libraries among paths picked from a downloaded Linux depot (Steam's console: download_depot <appid> <depot>, which
+// writes steamapps/content/app_<appid>/depot_<depot>/) or any folder holding them at their install-relative paths:
+// returns [[library path, index into paths]...]
+export function findLibraries(game, paths) {
+  const found = [];
+  for (const lib of GAMES[game].libraries) {
+    const i = paths.findIndex((p) => p === lib || p.endsWith('/' + lib));
+    if (i >= 0) found.push([lib, i]);
+  }
+  return found;
 }
 
 // Header bytes for a pack of these [path, size] entries, and the entries with their offsets

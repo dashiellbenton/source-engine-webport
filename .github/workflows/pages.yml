@@ -1,0 +1,70 @@
+# Builds the web release (release/build.sh) and publishes it to GitHub Pages. Pull requests build only; pushes to main also deploy.
+# Pages can't send the cross-origin isolation headers the engine's threads need; the launcher's service worker (release/coi-sw.js)
+# adds them. No game files are built or published: players pick their own install in the page.
+name: Build and deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Emscripten
+        uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: 4.0.9 # the version the port is developed with
+          actions-cache-folder: emsdk-cache
+
+      - name: Tools
+        run: sudo apt-get update && sudo apt-get install -y wabt zip
+
+      # Squirrel 3 (MIT) for VScript, at the commit the port was developed with (webtest/build.sh, SQUIRREL_DIR)
+      - name: Squirrel
+        run: |
+          git clone https://github.com/albertodemichelis/squirrel.git "$RUNNER_TEMP/squirrel"
+          git -C "$RUNNER_TEMP/squirrel" checkout f9267f2f2a9afa1face89d8ea078c686331e30d1
+          echo "SQUIRREL_DIR=$RUNNER_TEMP/squirrel" >> "$GITHUB_ENV"
+
+      # The lifter's dependency (iced-x86), copied into the release
+      - name: Lifter dependencies
+        working-directory: lifter
+        run: npm ci
+
+      - name: Build
+        env:
+          VERBOSE: '1'
+          BUILD_JOBS: '4'
+        run: release/build.sh
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist/source-web
+
+  deploy:
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
