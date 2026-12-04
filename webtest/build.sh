@@ -2,12 +2,12 @@
 # Links the fork's launcher for the local renderer test, with game files from the local server.
 set -e
 cd "$(dirname "$0")/../engine-src"
-source /home/dbenton/portal-1-staticrecomp/emsdk/emsdk_env.sh >/dev/null 2>&1
+command -v emcc > /dev/null || source "${EMSDK_ENV:-$HOME/portal-1-staticrecomp/emsdk/emsdk_env.sh}" > /dev/null 2>&1
 O=../webtest/out; mkdir -p $O
 libs=""; for lib in build/install/*.so; do n=$(basename $lib .so); libs="$libs -l${n#lib}"; done
-# VScript for the lifted server: open-source Squirrel 3 (recon/squirrel, MIT) and bridge/p2sq.cpp, linked into the page as objects so the
+# VScript for the lifted server: open-source Squirrel 3 (recon/squirrel, MIT; SQUIRREL_DIR for another checkout) and bridge/p2sq.cpp, linked into the page as objects so the
 # br_sq_* exports stay. Same flags as the fork's libraries. Squirrel's compiler reports errors with longjmp; it uses no C++ exceptions.
-SQ=../recon/squirrel; SQO=../webtest/out/sq; mkdir -p $SQO
+SQ=${SQUIRREL_DIR:-../recon/squirrel}; SQO=../webtest/out/sq; mkdir -p $SQO
 SQF="-std=c++11 -w -O2 -fPIC -pthread -sSHARED_MEMORY=1 -I$SQ/include -I$SQ/squirrel"
 for f in $SQ/squirrel/*.cpp $SQ/sqstdlib/sqstdmath.cpp $SQ/sqstdlib/sqstdstring.cpp $SQ/sqstdlib/sqstdrex.cpp ../bridge/p2sq.cpp; do
   b=$(basename $f .cpp); [ $SQO/$b.o -nt $f ] || em++ $SQF -c $f -o $SQO/$b.o

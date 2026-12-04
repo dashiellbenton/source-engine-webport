@@ -23,13 +23,16 @@ the games' own Linux libraries (`server.so`, `client.so`, the shader library) in
 
 You need:
 
-- A copy of **Portal** and/or **Portal 2** that you own on Steam, with the **Linux** version's files: the page translates the game's
-  Linux libraries. In Steam, turn off Proton/compatibility for the game so it downloads the Linux build.
+- A copy of **Portal** and/or **Portal 2** that you own on Steam. Linux and Windows installs both work. The page translates the
+  game's **Linux** libraries, so a Windows install also needs those once: in Steam's console (`steam://open/console`) run
+  `download_depot 400 404` for Portal or `download_depot 620 624` for Portal 2, then pick the folder it names
+  (`steamapps/content/app_<app>/depot_<depot>`) when the launcher asks. The launcher keeps them in the browser after that.
 - A desktop Chromium-based browser (Chrome, Edge, Brave, Helium...) with hardware WebGL 2. Firefox and Safari are untested.
 
 Steps:
 
-1. Download the release zip and unpack it.
+1. Open the hosted copy at <https://dashiellbenton.github.io/source-engine-webport/> and skip to step 3, or download the release zip
+   and unpack it.
 2. Serve the unpacked folder from any static web server, for example `python3 -m http.server 8000` inside it, then open
    `http://localhost:8000/`. Opening `index.html` straight from disk (`file://`) doesn't work. The page needs cross-origin isolation for
    its threads; a small service worker (`coi-sw.js`) adds the headers on servers that don't send them, after one automatic reload.
@@ -44,6 +47,7 @@ that with **Open .srcpack file**:
 
 - In the launcher, after picking the folder: **Save as .srcpack** (Chromium browsers).
 - Or from a terminal, with Node.js 18 or newer: `node pack.mjs "<path to the install folder>" portal2.srcpack`
+  (for a Windows install add `--libs "<path to the depot folder>"`)
 
 A pack is a copy of your own game files. Keep it to yourself: sharing it means sharing Valve's game.
 
@@ -68,6 +72,9 @@ A pack is a copy of your own game files. Keep it to yourself: sharing it means s
 Requirements: Emscripten (the version in `tools/p2/rebuild.sh`), Node.js, Python 3, `zip`.
 
 - `release/build.sh` builds the engine and the page and writes `dist/source-web/` and `dist/source-web-<date>.zip`.
-  `release/build.sh --no-engine` repackages the last build.
+  `release/build.sh --no-engine` repackages the last build. Set `EMSDK_ENV` to your `emsdk_env.sh` (or have `emcc` on PATH) and
+  `SQUIRREL_DIR` to a checkout of [Squirrel](https://github.com/albertodemichelis/squirrel) (commit `f9267f2`).
+- `.github/workflows/pages.yml` does the same on GitHub: it builds every pull request and publishes `main` to GitHub Pages (enable
+  Pages with "GitHub Actions" as the source in the repository's settings).
 - For development, `tools/p2/rebuild.sh` rebuilds the engine and the test page, and `webtest/serve.js` serves it with a local install
   (edit the install paths at its top).
