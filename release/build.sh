@@ -12,7 +12,7 @@ OUT=dist/source-web
 rm -rf "$OUT"; mkdir -p "$OUT/lifter/node_modules/iced-x86"
 # the engine page and its modules (webtest/build.sh's output)
 cp webtest/out/hl2_launcher.html webtest/out/hl2_launcher.js webtest/out/hl2_launcher.wasm webtest/out/*.so "$OUT/"
-cp webtest/out/lifted_shaders.json webtest/out/lifted_shaders_p1.json webtest/out/lifted_client.json "$OUT/"
+cp webtest/out/lifted_shaders.json webtest/out/lifted_shaders_p1.json webtest/out/lifted_client.json webtest/out/warm_portal.json webtest/out/warm_portal2.json "$OUT/"
 # the lifter, loaded by the page at run time (its own sources and iced-x86, MIT)
 cp lifter/lifter.js lifter/discover.js lifter/elf.js lifter/guest_runtime.js "$OUT/lifter/"
 cp lifter/node_modules/iced-x86/iced_x86.js lifter/node_modules/iced-x86/iced_x86_bg.wasm lifter/node_modules/iced-x86/LICENSE.txt lifter/node_modules/iced-x86/package.json "$OUT/lifter/node_modules/iced-x86/"

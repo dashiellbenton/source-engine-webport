@@ -113,7 +113,7 @@ Module.p2progress = (function () {
       return;
     }
     names.forEach(function (k) { d += parts[k].done; t += parts[k].total; });
-    Module.setStatus('Translating the game\'s libraries: ' + names.map(function (k) { var p = parts[k]; return k + ' ' + p.text + (p.total ? ' ' + p.done + '/' + p.total : ''); }).join(', ') + (t ? ' (' + d + '/' + t + ')' : ''));
+    Module.setStatus('Getting ready: ' + names.map(function (k) { var p = parts[k]; return k + ' ' + p.text + (p.total ? ' ' + p.done + '/' + p.total + (k === 'game files' ? ' MB' : '') : ''); }).join(', ') + (t ? ' (' + d + '/' + t + ')' : ''));
   };
 })();
 // The shell's own line ("Preparing... (1/3)") counts dependencies, which says nothing about how long each takes
@@ -132,6 +132,9 @@ Module.monitorRunDependencies = function () {};
     requestAnimationFrame(tick);
   }
 })();
+// File reads come from the main thread either way (the page's file system is there), so an I/O thread only adds a round trip per read,
+// and the main thread spun waiting on it (about a third of startup). ?async keeps the engine's I/O threads.
+if (typeof location !== 'undefined' && !/[?&]async\b/.test(location.search)) Module['arguments'].push('-noasync');
 if (P2_GAME === 'portal' && /[?&]nativeshaders\b/.test(location.search)) Module['arguments'].push('-nativeshaders'); // the leak's own shaders, which don't match the shipped shader files
 if (P2_GAME === 'portal2') Module['preRun'].push(function () { Module.p2move.start(); });
 if (P2_GAME === 'portal') Module['preRun'].push(function () { Module.p2move.readout(); }); // the frame rate box (Portal 2's comes with start)
@@ -147,21 +150,37 @@ function saveChunkList() {
   // Most recently used last. The list can outgrow the cache, so what the last load used has to win.
   try { var all = loadedChunkList().filter(function (k) { return !usedChunks.has(k); }).concat(Array.from(usedChunks)); localStorage.setItem(CHUNK_LIST, JSON.stringify(all.slice(-3000))); } catch (err) {}
 }
+// Before the engine starts (its startup and the first map load block the page), read the chunks loads use without blocking: about 13
+// times faster than the blocking reads (the release's sync read of a picked file costs about 20 ms a MB), and the engine then finds them
+// in memory. The list is what earlier loads here used, or else the shipped list of what the first map uses (warm_<game>.json: offsets
+// in Steam's own files, which are the same in every install).
 if (typeof window !== 'undefined' && typeof fetch !== 'undefined') {
   setInterval(saveChunkList, 5000);
-  window.addEventListener('load', function () {
-    var list = loadedChunkList().reverse(), at = 0, done = 0, t0 = performance.now();
+  Module['preRun'].push(function () {
+    var list = loadedChunkList().reverse();
+    if (!list.length) {
+      try { var w = new XMLHttpRequest(); w.open('GET', P2_BASE + '/warm_' + P2_GAME + '.json', false); w.send(); if (w.status === 200) list = JSON.parse(w.responseText).map(function (k) { return P2SOURCE ? k : P2_FILES + encodeURI(k); }); } catch (err) { list = []; }
+    }
+    if (P2SOURCE) list = list.filter(function (k) { return P2SOURCE.blobOf(k.slice(0, k.lastIndexOf('#'))); }); // the other game's, or not in this install
+    list = list.slice(0, Math.floor(CHUNK_LIMIT / CHUNK));
+    if (!list.length) return;
+    var at = 0, done = 0, running = 0, t0 = performance.now(), mb = function (n) { return Math.round(n * CHUNK / 1048576); };
+    addRunDependency('p2files');
     var next = function () {
-      if (at >= list.length) return;
+      if (at >= list.length) {
+        if (!running) { Module.p2prefetch = { done: done, total: list.length, ms: Math.round(performance.now() - t0), bytes: chunkBytes }; Module.p2progress('game files', null); removeRunDependency('p2files'); }
+        return;
+      }
       var key = list[at++], cut = key.lastIndexOf('#'), url = key.slice(0, cut), idx = +key.slice(cut + 1);
       if (chunks.has(key)) { done++; next(); return; }
       var blob = P2SOURCE && P2SOURCE.blobOf(url);
-      if (P2SOURCE && !blob) { done++; next(); return; } // a file of the other game, or not in this install
+      running++;
       (blob ? blob.slice(idx * CHUNK, idx * CHUNK + CHUNK).arrayBuffer() : fetch(url, { headers: { Range: 'bytes=' + idx * CHUNK + '-' + (idx * CHUNK + CHUNK - 1) } }).then(function (r) { return r.ok ? r.arrayBuffer() : null; })).then(function (b) {
         if (b && !chunks.has(key) && chunkBytes + b.byteLength <= CHUNK_LIMIT) { chunks.set(key, new Uint8Array(b)); chunkBytes += b.byteLength; }
-      }).catch(function () {}).then(function () { done++; Module.p2prefetch = { done: done, total: list.length, ms: Math.round(performance.now() - t0), bytes: chunkBytes }; next(); });
+      }).catch(function () {}).then(function () { running--; done++; if (done % 16 === 0) Module.p2progress('game files', 'reading', mb(done), mb(list.length)); next(); });
     };
-    for (var k = 0; k < 4; k++) next();
+    Module.p2progress('game files', 'reading', 0, mb(list.length));
+    for (var k = 0; k < 8; k++) next();
   });
 }
 function getChunk(url, idx) {
