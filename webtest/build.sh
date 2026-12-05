@@ -26,6 +26,6 @@ emcc -sUSE_BZIP2=1 -sUSE_SDL=2 -sUSE_FREETYPE=1 -sUSE_LIBJPEG=1 -sUSE_LIBPNG -sM
   -L build/install/ build/launcher_main/libhl2_launcher.a $sqobjs $libs -o $O/hl2_launcher.html
 cp build/install/*.so $O/
 cp ../webtest/lifted_shaders.json ../webtest/lifted_shaders_p1.json $O/
-cp ../webtest/lifted_client.json $O/
+cp ../webtest/lifted_client.json ../webtest/warm_portal.json ../webtest/warm_portal2.json $O/
 cp ../webtest/lift_test.html $O/
 ls -la $O/hl2_launcher.* | awk '{print $5,$NF}'

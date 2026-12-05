@@ -22,6 +22,7 @@
       <input type="file" id="folderInput" webkitdirectory multiple>
     </div>
     <div id="status"></div>
+    <progress id="scanBar" hidden></progress>
   </section>
 
   <section id="libBox" hidden>
@@ -67,14 +68,15 @@ async function check() {
   status(G.title + ' found in "' + picked.name + '"' + (miss.length ? ', without its Linux libraries.' : '.'), miss.length ? 'warn' : '');
 }
 
-$('folder').onclick = () => pickInstall((n, text) => status(text), $('folderInput')).then(async (p) => {
+const progress = (n, text, total) => { status(text); const b = $('scanBar'); b.hidden = !total || n >= total; b.max = total || 1; b.value = n; };
+$('folder').onclick = () => pickInstall(progress, $('folderInput')).then(async (p) => {
   if (!p) return;
   picked = p;
   $('which').innerHTML = '';
   for (const g of p.games) { const o = document.createElement('option'); o.value = g; o.textContent = GAMES[g].title; $('which').append(o); }
   $('saveBox').hidden = false;
   await check();
-}, (err) => status(err.message, 'bad'));
+}, (err) => { $('scanBar').hidden = true; status(err.message, 'bad'); });
 $('which').onchange = check;
 $('libs').onclick = async () => {
   const game = $('which').value, n = await pickLibs(game, $('libsInput')).catch(() => -1);

@@ -94,32 +94,93 @@ if (typeof location !== 'undefined' && /[?&]clientview\b/.test(location.search))
 if (typeof location !== 'undefined') { var cmdArg = /[?&]cmd=([^&]*)/.exec(location.search); if (cmdArg) decodeURIComponent(cmdArg[1]).split(';').forEach(function (c) { var w = c.trim().split(/\s+/); if (w[0]) Module['arguments'].push('+' + w[0], ...w.slice(1)); }); }
 if (typeof location !== 'undefined') { var mapArg = /[?&,]map=([a-z0-9_]+)/.exec(location.search); if (mapArg) Module['arguments'].push('+map', mapArg[1]); }
 Module['preRun'] = Module['preRun'] || [];
+// What the engine waits for before it starts, on the shell's status line: each part's step, and one bar over the parts that count
+// ("text (done/total)" is the shell's progress form). p2progress(part, null) drops a finished part.
+// The engine's startup blocks the page from its first call, so the last part to finish lets the line repaint before the engine starts
+// (the p2paint dependency).
+Module.p2progress = (function () {
+  var parts = {}, gate = false;
+  Module['preRun'].push(function () {
+    addRunDependency('p2paint'); gate = true;
+    setTimeout(function () { if (!Object.keys(parts).length) Module.p2progress(); }, 0); // nothing to translate (?nativeshaders)
+  });
+  return function (part, text, done, total) {
+    if (text === null) delete parts[part]; else if (part) parts[part] = { text: text, done: done || 0, total: total || 0 };
+    var names = Object.keys(parts), d = 0, t = 0;
+    if (!names.length) {
+      Module.setStatus('Starting the engine and loading the map. The page stops responding for up to a minute here.');
+      if (gate) { gate = false; requestAnimationFrame(function () { setTimeout(function () { removeRunDependency('p2paint'); }, 0); }); }
+      return;
+    }
+    names.forEach(function (k) { d += parts[k].done; t += parts[k].total; });
+    Module.setStatus('Getting ready: ' + names.map(function (k) { var p = parts[k]; return k + ' ' + p.text + (p.total ? ' ' + p.done + '/' + p.total + (k === 'game files' ? ' MB' : '') : ''); }).join(', ') + (t ? ' (' + d + '/' + t + ')' : ''));
+  };
+})();
+// The shell's own line ("Preparing... (1/3)") counts dependencies, which says nothing about how long each takes
+Module.monitorRunDependencies = function () {};
+// Emscripten clears the line when main() starts, but the engine's startup and the first map load still block the page for a while after:
+// keep the line until frames come steadily (ten in a row under 100 ms apart)
+(function () {
+  var set = Module.setStatus, held = '', steady = 0, last = 0;
+  Module.setStatus = function (text) {
+    if (text === 'Running...' || text === '') { if (!held) { held = 'wait'; requestAnimationFrame(tick); } return; }
+    set.call(Module, text);
+  };
+  function tick(now) {
+    steady = last && now - last < 100 ? steady + 1 : 0; last = now;
+    if (steady >= 10) { Module.setStatus = set; set.call(Module, ''); return; }
+    requestAnimationFrame(tick);
+  }
+})();
+// File reads come from the main thread either way (the page's file system is there), so an I/O thread only adds a round trip per read,
+// and the main thread spun waiting on it (about a third of startup). ?async keeps the engine's I/O threads.
+if (typeof location !== 'undefined' && !/[?&]async\b/.test(location.search)) Module['arguments'].push('-noasync');
 if (P2_GAME === 'portal' && /[?&]nativeshaders\b/.test(location.search)) Module['arguments'].push('-nativeshaders'); // the leak's own shaders, which don't match the shipped shader files
 if (P2_GAME === 'portal2') Module['preRun'].push(function () { Module.p2move.start(); });
+if (P2_GAME === 'portal') Module['preRun'].push(function () { Module.p2move.readout(); }); // the frame rate box (Portal 2's comes with start)
 if (typeof location !== 'undefined' && /[?&]client\b/.test(location.search)) Module['preRun'].push(function () { Module.p2client.start(); });
 // Text-mode sync XHR works on the main thread, where binary doesn't; chunks stay in JS memory, oldest dropped past a limit.
 var CHUNK = 1 << 20, CHUNK_LIMIT = 800 * 1048576, chunks = new Map(), chunkBytes = 0;
 // A map load is one long frame, and each chunk read here blocks it. So remember which chunks loads use, and fetch those in the background, off the
-// blocking path, before the next one. Local test server only; the release reads the player's picked folder.
+// blocking path, before the next one. The release reads them from the player's picked folder or pack, off the main thread too.
 var usedChunks = Module.p2usedChunks = new Set();
-function loadedChunkList() { try { return JSON.parse(localStorage.getItem('p2chunks') || '[]'); } catch (err) { return []; } }
+var CHUNK_LIST = P2SOURCE ? 'p2chunks-picked' : 'p2chunks'; // the release names chunks by install path, the local server by URL
+function loadedChunkList() { try { return JSON.parse(localStorage.getItem(CHUNK_LIST) || '[]'); } catch (err) { return []; } }
 function saveChunkList() {
   // Most recently used last. The list can outgrow the cache, so what the last load used has to win.
-  try { var all = loadedChunkList().filter(function (k) { return !usedChunks.has(k); }).concat(Array.from(usedChunks)); localStorage.setItem('p2chunks', JSON.stringify(all.slice(-3000))); } catch (err) {}
+  try { var all = loadedChunkList().filter(function (k) { return !usedChunks.has(k); }).concat(Array.from(usedChunks)); localStorage.setItem(CHUNK_LIST, JSON.stringify(all.slice(-3000))); } catch (err) {}
 }
-if (typeof window !== 'undefined' && typeof fetch !== 'undefined' && !P2SOURCE) {
+// Before the engine starts (its startup and the first map load block the page), read the chunks loads use without blocking: about 13
+// times faster than the blocking reads (the release's sync read of a picked file costs about 20 ms a MB), and the engine then finds them
+// in memory. The list is what earlier loads here used, or else the shipped list of what the first map uses (warm_<game>.json: offsets
+// in Steam's own files, which are the same in every install).
+if (typeof window !== 'undefined' && typeof fetch !== 'undefined') {
   setInterval(saveChunkList, 5000);
-  window.addEventListener('load', function () {
-    var list = loadedChunkList().reverse(), at = 0, done = 0, t0 = performance.now();
+  Module['preRun'].push(function () {
+    var list = loadedChunkList().reverse();
+    if (!list.length) {
+      try { var w = new XMLHttpRequest(); w.open('GET', P2_BASE + '/warm_' + P2_GAME + '.json', false); w.send(); if (w.status === 200) list = JSON.parse(w.responseText).map(function (k) { return P2SOURCE ? k : P2_FILES + encodeURI(k); }); } catch (err) { list = []; }
+    }
+    if (P2SOURCE) list = list.filter(function (k) { return P2SOURCE.blobOf(k.slice(0, k.lastIndexOf('#'))); }); // the other game's, or not in this install
+    list = list.slice(0, Math.floor(CHUNK_LIMIT / CHUNK));
+    if (!list.length) return;
+    var at = 0, done = 0, running = 0, t0 = performance.now(), mb = function (n) { return Math.round(n * CHUNK / 1048576); };
+    addRunDependency('p2files');
     var next = function () {
-      if (at >= list.length) return;
+      if (at >= list.length) {
+        if (!running) { Module.p2prefetch = { done: done, total: list.length, ms: Math.round(performance.now() - t0), bytes: chunkBytes }; Module.p2progress('game files', null); removeRunDependency('p2files'); }
+        return;
+      }
       var key = list[at++], cut = key.lastIndexOf('#'), url = key.slice(0, cut), idx = +key.slice(cut + 1);
       if (chunks.has(key)) { done++; next(); return; }
-      fetch(url, { headers: { Range: 'bytes=' + idx * CHUNK + '-' + (idx * CHUNK + CHUNK - 1) } }).then(function (r) { return r.ok ? r.arrayBuffer() : null; }).then(function (b) {
+      var blob = P2SOURCE && P2SOURCE.blobOf(url);
+      running++;
+      (blob ? blob.slice(idx * CHUNK, idx * CHUNK + CHUNK).arrayBuffer() : fetch(url, { headers: { Range: 'bytes=' + idx * CHUNK + '-' + (idx * CHUNK + CHUNK - 1) } }).then(function (r) { return r.ok ? r.arrayBuffer() : null; })).then(function (b) {
         if (b && !chunks.has(key) && chunkBytes + b.byteLength <= CHUNK_LIMIT) { chunks.set(key, new Uint8Array(b)); chunkBytes += b.byteLength; }
-      }).catch(function () {}).then(function () { done++; Module.p2prefetch = { done: done, total: list.length, ms: Math.round(performance.now() - t0), bytes: chunkBytes }; next(); });
+      }).catch(function () {}).then(function () { running--; done++; if (done % 16 === 0) Module.p2progress('game files', 'reading', mb(done), mb(list.length)); next(); });
     };
-    for (var k = 0; k < 4; k++) next();
+    Module.p2progress('game files', 'reading', 0, mb(list.length));
+    for (var k = 0; k < 8; k++) next();
   });
 }
 function getChunk(url, idx) {
