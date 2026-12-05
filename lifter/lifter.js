@@ -1181,10 +1181,12 @@ class Module {
     this.dispatchIndex = N_IMPORTS;
   }
   gapId(n) { let k = this.gapNames.indexOf(n); if (k < 0) { k = this.gapNames.length; this.gapNames.push(n); } return k; }
-  build() {
+  // progress(done, total), if given, is called every 1024 functions (the page shows it while a library translates)
+  build(progress) {
     const stats = { functions: 0, failed: [], instructions: 0 };
     const bodies = [];
     for (const [addr, size, ranges] of this.functions) {
+      if (progress && (bodies.length & 1023) === 0) progress(bodies.length, this.functions.length);
       let code;
       let insns = [];
       try {

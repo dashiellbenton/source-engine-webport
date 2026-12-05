@@ -44,24 +44,29 @@ async function findInstall(dir) {
   return null;
 }
 
-// Lists only what the games read: their search folders, and their libraries if the install has them (a Linux one)
+// Lists only what the games read: their search folders, and their libraries if the install has them (a Linux one). Two passes, so the
+// slow one (opening each file) can show how far along it is: progress(done, total), total 0 while still listing.
 async function scanInstall(dir, games, progress) {
-  const files = new Map();
+  const handles = [];
   const walk = async (d, rel) => {
     const subs = [];
     for await (const [name, h] of d.entries()) {
       const p = rel + name;
       if (h.kind === 'directory') { if (name !== 'bin' && !(name === 'soundcache' && rel.endsWith('maps/'))) subs.push([h, p + '/']); }
-      else if (games.some((g) => wanted(g, p))) { files.set(p, await h.getFile()); if (files.size % 250 === 0) progress(files.size); }
+      else if (games.some((g) => wanted(g, p))) { handles.push([p, h]); if (handles.length % 250 === 0) progress(handles.length, 0); }
     }
     await Promise.all(subs.map(([h, p]) => walk(h, p)));
   };
   const roots = new Set(games.flatMap((g) => GAMES[g].roots));
   await Promise.all(Array.from(roots).map(async (r) => { try { await walk(await dir.getDirectoryHandle(r), r + '/'); } catch (err) { /* not in this install */ } }));
   for (const g of games) for (const lib of GAMES[g].libraries) {
-    try { let d = dir; const parts = lib.split('/'); for (const p of parts.slice(0, -1)) d = await d.getDirectoryHandle(p); files.set(lib, await (await d.getFileHandle(parts.at(-1))).getFile()); } catch (err) { /* a Windows install */ }
+    try { let d = dir; const parts = lib.split('/'); for (const p of parts.slice(0, -1)) d = await d.getDirectoryHandle(p); handles.push([lib, await d.getFileHandle(parts.at(-1))]); } catch (err) { /* a Windows install */ }
   }
-  progress(files.size);
+  const files = new Map();
+  let at = 0, done = 0;
+  const worker = async () => { while (at < handles.length) { const [p, h] = handles[at++]; files.set(p, await h.getFile()); if (++done % 100 === 0) progress(done, handles.length); } };
+  await Promise.all(Array.from({ length: 32 }, worker));
+  progress(handles.length, handles.length);
   return files;
 }
 
@@ -80,7 +85,7 @@ export async function openHandle(dir, progress) {
   progress(0, 'Looking for the game in ' + dir.name + '...');
   const found = await findInstall(dir);
   if (!found) throw new Error('No Portal or Portal 2 install in "' + dir.name + '" (no portal/gameinfo.txt or portal2/gameinfo.txt).');
-  const files = await scanInstall(found.dir, found.games, (n) => progress(n, 'Reading ' + found.dir.name + ': ' + n + ' files...'));
+  const files = await scanInstall(found.dir, found.games, (n, total) => progress(n, total ? 'Opening ' + found.dir.name + ': ' + n + ' of ' + total + ' files' : 'Listing ' + found.dir.name + ': ' + n + ' files...', total));
   await put('folders', 'install', found.dir);
   return fromFiles(files, found.games, found.dir.name);
 }
@@ -118,7 +123,7 @@ export async function openPack(file) {
   const first = new Uint8Array(await file.slice(0, 12).arrayBuffer());
   const header = readHeader(new Uint8Array(await file.slice(0, headerLength(first)).arrayBuffer()));
   const where = new Map(header.files.map(([p, size, at]) => [p, [at, size]]));
-  return { games: [header.game], paths: header.files.map((f) => f[0]), blobOf: (p) => { const [at, size] = where.get(p); return file.slice(at, at + size); }, canSave: false, name: file.name };
+  return { games: [header.game], paths: header.files.map((f) => f[0]), blobOf: (p) => { const w = where.get(p); return w && file.slice(w[0], w[0] + w[1]); }, canSave: false, name: file.name };
 }
 
 // ---- the Linux libraries (a Windows install has none) ----

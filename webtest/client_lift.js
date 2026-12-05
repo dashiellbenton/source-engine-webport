@@ -15,7 +15,8 @@ Module.p2client = (function () {
     var boot = Module.p2move.boot, t0 = performance.now();
     report.state = 'lifting';
     Module.addRunDependency('p2client');
-    var done = function () { Module.removeRunDependency('p2client'); };
+    var done = function () { Module.p2progress('client.so', null); Module.removeRunDependency('p2client'); };
+    Module.p2progress('client.so', 'reading');
     boot.fetchBytes('/p2/portal2/bin/linux32/client.so', function (raw) {
       try {
         var memory = Module.wasmMemory, createRuntime = boot.req('guest_runtime'), at = REGION;
@@ -36,7 +37,9 @@ Module.p2client = (function () {
         var lookupBase = report.lookupBase = region(size * 4 + 64), w = new Worker(URL.createObjectURL(new Blob([boot.workerSrc], { type: 'text/javascript' })));
         w.onerror = function (err) { fail(err.message); done(); };
         w.onmessage = function (ev) {
-          var m = ev.data; w.terminate();
+          var m = ev.data;
+          if (m.progress) { Module.p2progress('client.so', m.progress, m.done, m.total); return; }
+          w.terminate();
           if (m.error) { fail(m.error); done(); return; }
           report.functions = m.functions; report.lo = m.lo; report.wasmBytes = m.wasm.length; report.liftMs = Math.round(performance.now() - t0);
           var L = boot.req('./lifter.js');

@@ -431,14 +431,19 @@ Module.p2lifted = (function () {
   }
   var prepared = null;
   function prepare(done) {
-    var steps = [
-      function (o) { o.L = req('./lifter.js'); o.raw = bin(LIB); o.base = layout(o.raw); },
-      function (o) { o.mapped = req('./elf.js').mapElf(o.raw, o.base, resolve); },
-      function (o) { o.result = buildLifted(o.mapped, o.L); },
+    var name = LIB.split('/').pop(), steps = [
+      ['reading', function (o) { o.L = req('./lifter.js'); o.raw = bin(LIB); o.base = layout(o.raw); }],
+      ['loading', function (o) { o.mapped = req('./elf.js').mapElf(o.raw, o.base, resolve); }],
+      ['translating', function (o) { o.result = buildLifted(o.mapped, o.L); }],
     ], o = {};
+    // each step runs after the status line showing it is painted
     (function next(i) {
-      if (i < steps.length) { steps[i](o); setTimeout(next, 0, i + 1); return; }
-      WebAssembly.compile(o.result.built.wasm).then(function (compiled) { o.compiled = compiled; prepared = o; done(); }, done);
+      if (i < steps.length) { Module.p2progress(name, steps[i][0]); setTimeout(function () {
+        try { steps[i][1](o); } catch (err) { console.warn('[lifted shaders] background compile failed, compiling on demand: ' + err); Module.p2progress(name, null); done(); return; }
+        next(i + 1);
+      }, 30); return; }
+      Module.p2progress(name, 'compiling');
+      WebAssembly.compile(o.result.built.wasm).then(function (compiled) { o.compiled = compiled; prepared = o; Module.p2progress(name, null); done(); }, function (err) { Module.p2progress(name, null); done(err); });
     })(0);
   }
   if (typeof location !== 'undefined' && !(P1 && /[?&]nativeshaders\b/.test(location.search))) { // ?game=portal&nativeshaders uses the fork's own shaders

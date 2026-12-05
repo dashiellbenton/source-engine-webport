@@ -17,7 +17,7 @@ Module.p2move = (function () {
   var src = 'var ORIGIN=""; var sources={"iced-x86":"/lifter/node_modules/iced-x86/iced_x86.js","./lifter.js":"/lifter/lifter.js","./discover.js":"/lifter/discover.js","./elf.js":"/lifter/elf.js"},cache={};' +
     'function text(u){var x=new XMLHttpRequest();x.open("GET",ORIGIN+u,false);x.send();if(x.status!==200)throw new Error(u+" "+x.status);return x.responseText;}' +
     'function req(n){if(n==="util")return{TextDecoder:TextDecoder,TextEncoder:TextEncoder};if(n==="path")return{join:function(){return Array.prototype.join.call(arguments,"/");}};if(n==="fs")return{readFileSync:function(u){var x=new XMLHttpRequest();x.open("GET",ORIGIN+u,false);x.responseType="arraybuffer";x.send();if(x.status!==200)throw new Error(u+" "+x.status);return new Uint8Array(x.response);}};if(cache[n])return cache[n].exports;var m=cache[n]={exports:{}};new Function("require","module","exports","__dirname","process",text(sources[n]))(req,m,m.exports,"/lifter/node_modules/iced-x86",{argv:[]});return m.exports;}' +
-    'onmessage=function(ev){var d=ev.data;ORIGIN=d.origin;try{var L=req("./lifter.js");var lib=req("./elf.js").mapElf(d.raw,d.base,function(n){return d.resolved[n]||0;});var functions=req("./discover.js").discover(lib.image,lib.pe).functions;var image={read:function(a,c){var o=lib.pe.fileAt(a);return lib.image.slice(o,o+c);},u32:lib.pe.u32};var mod=new L.Module(image,functions,{lookupBase:d.lookupBase,x87Base:d.x87Base,shared:true,sharedRegs:true,entryWord:d.entryWord||0,storeWatch:d.storeWatch||0});var built=mod.build();new Uint8Array(d.memory.buffer).fill(0,mod.lookupBase,mod.lookupBase+mod.span*4);mod.fillLookup(d.memory);postMessage({wasm:built.wasm,gapNames:built.gapNames,functions:functions.length,lo:mod.lo},[built.wasm.buffer]);}catch(err){postMessage({error:String(err&&err.stack||err)});}};';
+    'onmessage=function(ev){var d=ev.data;ORIGIN=d.origin;try{var L=req("./lifter.js");var lib=req("./elf.js").mapElf(d.raw,d.base,function(n){return d.resolved[n]||0;});var functions=req("./discover.js").discover(lib.image,lib.pe,function(n,t,r){postMessage({progress:"finding functions"+(r?", pass "+(r+1):""),done:n,total:t});}).functions;var image={read:function(a,c){var o=lib.pe.fileAt(a);return lib.image.slice(o,o+c);},u32:lib.pe.u32};var mod=new L.Module(image,functions,{lookupBase:d.lookupBase,x87Base:d.x87Base,shared:true,sharedRegs:true,entryWord:d.entryWord||0,storeWatch:d.storeWatch||0});var built=mod.build(function(n,t){postMessage({progress:"translating",done:n,total:t});});postMessage({progress:"compiling"});new Uint8Array(d.memory.buffer).fill(0,mod.lookupBase,mod.lookupBase+mod.span*4);mod.fillLookup(d.memory);postMessage({wasm:built.wasm,gapNames:built.gapNames,functions:functions.length,lo:mod.lo},[built.wasm.buffer]);}catch(err){postMessage({error:String(err&&err.stack||err)});}};';
 
   function fetchBytes(u, done) { var x = new XMLHttpRequest(); x.open('GET', u); x.responseType = 'arraybuffer'; x.onload = function () { if (x.status !== 200) stop(u + ' ' + x.status), Module.removeRunDependency('p2move'); else done(new Uint8Array(x.response)); }; x.onerror = function () { stop(u); Module.removeRunDependency('p2move'); }; x.send(); }
   function bootText(u) { var x = new XMLHttpRequest(); x.open('GET', u, false); x.send(); if (x.status !== 200) throw new Error(u + ' ' + x.status); return x.responseText; }
@@ -1271,6 +1271,7 @@ Module.p2move = (function () {
       if (/nomove/.test(location.search)) return;
       Module.addRunDependency('p2move');
       var t0 = performance.now();
+      Module.p2progress('server.so', 'reading');
       fetchBytes('/p2/portal2/bin/linux32/server.so', function (raw) {
         try {
           var memory = Module.wasmMemory, createRuntime = bootReq('guest_runtime');
@@ -1290,7 +1291,9 @@ Module.p2move = (function () {
           var w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
           w.onerror = function (err) { stop(err.message); Module.removeRunDependency('p2move'); };
           w.onmessage = function (ev) {
-            var m = ev.data; w.terminate();
+            var m = ev.data;
+            if (m.progress) { Module.p2progress('server.so', m.progress, m.done, m.total); return; }
+            w.terminate();
             serverLookup = { at: lookupBase, lo: m.lo, size: size, base: base };
             if (m.error) { stop(m.error); Module.removeRunDependency('p2move'); return; }
             var Lmath = bootReq('./lifter.js');
@@ -1349,7 +1352,7 @@ Module.p2move = (function () {
               other = entity(3, 'other', 0x4000, 800, { 0xc: function () { return other + 0x2e8; } });
               ready = true;
               say(m.functions + ' functions, ' + (m.wasm.length / 1e6).toFixed(1) + ' MB, ready in ' + Math.round(performance.now() - t0) + ' ms');
-            }).catch(function (err) { stop(err); }).finally(function () { Module.removeRunDependency('p2move'); });
+            }).catch(function (err) { stop(err); }).finally(function () { Module.p2progress('server.so', null); Module.removeRunDependency('p2move'); });
           };
           // ?serverwatch: each lifted function stores its address and esp at entry here, and a worker posts them to /log every 5 s, so a
           // loop in the lifted server that makes no stub calls can still be located from outside the blocked page.
@@ -1374,11 +1377,20 @@ Module.p2move = (function () {
       el.style.cssText = 'position:fixed;right:8px;top:8px;z-index:100000;pointer-events:none;background:#000c;color:#fff;font:13px monospace;padding:4px 8px;white-space:pre';
       document.body.appendChild(el);
       var api = this;
-      // With ?server the box shows frame rate, frame time (median and slowest tenth over the last second) and the GPU the browser draws
+      // With ?server (and in Portal) the box shows frame rate, frame time (median and slowest tenth over the last second) and the GPU the browser draws
       // with, for comparing machines and browsers; the fork's movement readout below only applies without it
-      if (/[?&]server\b/.test(location.search)) {
-        var times = [], last = 0, gpu = '';
-        var tick = function (now) { if (last) times.push(now - last); last = now; if (times.length > 240) times.shift(); requestAnimationFrame(tick); };
+      if (/[?&]server\b/.test(location.search) || P2_GAME === 'portal') {
+        // Times between frames the engine drew (a draw call since the last browser frame), not between browser frames: the browser keeps
+        // calling at 60 a second while the engine draws fewer, and the box said 60 then
+        var times = [], last = 0, gpu = '', draws = 0, hooked = null;
+        var tick = function (now) {
+          if (typeof GLctx !== 'undefined' && GLctx && hooked !== GLctx) {
+            hooked = GLctx;
+            ['drawElements', 'drawArrays', 'drawRangeElements'].forEach(function (n) { var f = GLctx[n]; if (f) GLctx[n] = function () { draws++; return f.apply(this, arguments); }; });
+          }
+          if (draws) { if (last) times.push(now - last); last = now; draws = 0; if (times.length > 240) times.shift(); }
+          requestAnimationFrame(tick);
+        };
         requestAnimationFrame(tick);
         setInterval(function () {
           // The engine's own context only (Emscripten's GLctx, once it exists): asking the canvas for one first would create a default

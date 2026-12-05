@@ -26,6 +26,7 @@
     <p><small>The install folder is the one Steam made, such as <code>steamapps/common/Portal 2</code> (picking <code>steamapps/common</code>
       works too). Linux or Windows installs both work; a Windows install also needs the game's Linux libraries once (step 2).</small></p>
     <div id="status"></div>
+    <progress id="scanBar" hidden></progress>
   </section>
 
   <section id="libBox" hidden>
@@ -85,8 +86,8 @@ async function use(p) {
   $('startBox').hidden = false;
   await check();
 }
-const failed = (err) => { status(err.message || String(err), 'bad'); };
-const progress = (n, text) => status(text);
+const failed = (err) => { $('scanBar').hidden = true; status(err.message || String(err), 'bad'); };
+const progress = (n, text, total) => { status(text); const b = $('scanBar'); b.hidden = !total || n >= total; b.max = total || 1; b.value = n; };
 
 $('folder').onclick = () => pickInstall(progress, $('folderInput')).then(use, failed);
 $('pack').onchange = () => { const f = $('pack').files[0]; $('pack').value = ''; if (f) openPack(f).then(use, (err) => failed(new Error('Can\'t read that pack: ' + err.message))); };

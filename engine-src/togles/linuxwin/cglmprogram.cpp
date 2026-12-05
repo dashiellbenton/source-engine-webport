@@ -990,6 +990,9 @@ bool CGLMShaderPair::SetProgramPair( CGLMProgram *vp, CGLMProgram *fp )
 		// now link
 		gGL->glLinkProgram( m_program );
 
+#ifndef __EMSCRIPTEN__
+		// Web: asking for the status right away waits for this link to finish, so startup's preloading linked every pair one at a
+		// time (about a third of startup). ValidateProgramPair asks on first use, by when the browser has linked them in parallel.
 		GLint isLinked = 0;
 		gGL->glGetProgramiv(m_program, GL_LINK_STATUS, &isLinked);
 		if(isLinked == GL_FALSE)
@@ -1005,6 +1008,7 @@ bool CGLMShaderPair::SetProgramPair( CGLMProgram *vp, CGLMProgram *fp )
 				Msg("shader %d link log: %s\n", m_program, log);
 			}
 		}
+#endif
 		
 		m_bCheckLinkStatus = true;
 	}
