@@ -128,9 +128,14 @@ Module.monitorRunDependencies = function () {};
   };
   function tick(now) {
     steady = last && now - last < 100 ? steady + 1 : 0; last = now;
-    if (steady >= 10) { Module.setStatus = set; set.call(Module, ''); return; }
+    if (steady >= 10) { Module.setStatus = set; set.call(Module, ''); bindShift(); return; }
     requestAnimationFrame(tick);
   }
+  // Shift crouches too: Ctrl (the game's crouch key) with W is the browser's close-tab shortcut, which a page can't block, so crouch-walking
+  // forward with Ctrl brought up the leave-page prompt and the game lost the keys. Portal 2 leaves Shift unbound (Portal binds it to
+  // +speed, which it has no use for). Bound once the game runs: Portal 2 executes the player's config (unbindall first) after the
+  // command line's +commands.
+  function bindShift() { var f = Module._p2_cmd || resolveGlobalSymbol('p2_cmd').sym; if (f) { var p = stringToNewUTF8('bind SHIFT +duck'); f(p); _free(p); } }
 })();
 // File reads come from the main thread either way (the page's file system is there), so an I/O thread only adds a round trip per read,
 // and the main thread spun waiting on it (about a third of startup). ?async keeps the engine's I/O threads.
