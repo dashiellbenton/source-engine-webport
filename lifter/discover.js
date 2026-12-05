@@ -50,7 +50,8 @@ function picTargets(pe, disp, lo, hi) {
   return out;
 }
 
-function discover(b, pe = parsePE(b)) {
+// progress(done, total, round), if given, is called every 1024 function starts of each round (the page shows it)
+function discover(b, pe = parsePE(b), progress) {
   const text = pe.secs.find((s) => s.name === '.text');
   const lo = text.va, hi = text.va + Math.min(text.vsz, text.rsz);
   const inText = (a) => a >= lo && a < hi;
@@ -112,12 +113,18 @@ function discover(b, pe = parsePE(b)) {
   for (const r of pe.relocs) { if (inText(r)) continue; const v = pe.u32(r); if (v !== undefined && valid(v)) add(v); }
 
   let functions = [];
+  // A function's walk depends only on its start and bound, so one whose next start didn't move keeps last pass's ranges: later passes
+  // only walk the functions a new start split, and the new ones
+  const walked = new Map();
   for (let round = 0; ; round++) {
     const sorted = [...starts].sort((x, y) => x - y);
     let grew = false;
     functions = [];
     for (let n = 0; n < sorted.length; n++) {
+      if (progress && (n & 1023) === 0) progress(n, sorted.length, round);
       const start = sorted[n], bound = n + 1 < sorted.length ? sorted[n + 1] : hi;
+      const before = walked.get(start);
+      if (before && before[0] === bound) { functions.push([start, Math.max(bound - start, 1), before[1]]); continue; }
       const seen = new Set(), work = [start];
       while (work.length) {
         let a = work.pop(), h1 = null, h2 = null;
@@ -144,6 +151,7 @@ function discover(b, pe = parsePE(b)) {
         const end = cache.get(a).next;
         if (ranges.length && ranges[ranges.length - 1][1] === a) ranges[ranges.length - 1][1] = end; else ranges.push([a, end]);
       }
+      walked.set(start, [bound, ranges]);
       functions.push([start, Math.max(bound - start, 1), ranges]);
     }
     if (!grew) { functions.rounds = round + 1; functions.decoded = cache.size; return { functions, pe }; }
