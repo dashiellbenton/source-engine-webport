@@ -159,6 +159,12 @@ Module.p2move = (function () {
     // MarkEntitiesAsTouching, which keeps track of when touching ends. Boxes are the per-tick ones (entityBoxes); the moved entity's is fresh.
     SolidMoved: function () { server.solidMoved = (server.solidMoved || 0) + 1; touchFrom(argAt(0), argAt(1), false); return undefined; },
     TriggerMoved: function () { server.triggerMoved = (server.triggerMoved || 0) + 1; touchFrom(argAt(0), 0, true); return undefined; },
+    // ClientCommandKeyValues(edict, KeyValues): the game's KeyValues (achievement events from logic_achievement, ...) are guest memory
+    // from the page's IKeyValuesSystem. The native engine took ownership and freed them with its own allocator, which threw ("remainder
+    // by zero" in tier0's Free) on every GameFrame: the event queue retried the same achievement event each tick and nothing queued
+    // after it ran (sp_a1_intro1: SURVIVE_CONTAINER_RIDE at the container's exit, then the glass ceiling never broke). Dropped and
+    // counted; the KeyValues leak, a few hundred bytes per achievement.
+    ClientCommandKeyValues: function () { server.clientKeyValues = (server.clientKeyValues || 0) + 1; return undefined; },
     // User and entity messages: the message numbers are Portal 2's (the server's own list), while the engine still reads the fork's list
     // through the adapter and the fork's client would misread them. Until the lifted client is the engine's client they are written into a
     // scratch bf_write here and dropped (counted). bf_write, same on both sides: m_pData 0, m_nDataBytes 4, m_nDataBits 8, m_iCurBit 12,
