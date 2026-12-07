@@ -82,6 +82,13 @@ Module.p2adapters = function (rt, regs, natives, tables, o) {
         return undefined;
       };
     }
+    // DrawModulated(diffuse modulation, first index, index count): Portal 2's IMesh draws with a colour and alpha multiplied in; the fork's
+    // IMesh has only Draw(first index, index count) (slot 11; slot 13 takes a primitive list). The modulation is dropped. As a soft slot
+    // the batched particle renderers drew nothing.
+    if (cls === 'IMesh' && r.name === 'DrawModulated') {
+      var drawRow = tables[cls].filter(function (x) { return x.name === 'Draw' && x.slot === 11 && x.w !== undefined; })[0], drawMesh = drawRow && table.get(natives.wrappers[drawRow.w]);
+      if (drawMesh) return function () { var self = at(4); drawMesh(direct ? self : rt.r32(self + 4), at(12) | 0, at(16) | 0); return undefined; };
+    }
     if (r.w === undefined) return function () { return soft(cls + '.' + r.name); };
     var f = table.get(natives.wrappers[r.w]);
     // Argument kinds once per slot (0 int, 1 float, 2 double, 3 proxied object), so a call reads the stack in one loop: these run for every

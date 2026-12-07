@@ -180,6 +180,16 @@ Module.p2client = (function () {
   var SLOT_SHIFT = { IMaterialSystem: [[15, 1], [18, 2], [19, 0], [20, 2], [21, 0], [22, 1]], IVEngineClient: [[90, null], [95, -5]], IMatRenderContext: [[114, 1], [163, null], [164, 0], [165, null], [167, -2]] };
   var IFACES = [['VGUI_Surface031', 'ISurface'], ['VGUI_Panel009', 'IPanel'], ['VGUI_ivgui008', 'IVGui'], ['VGUI_Input005', 'IInput'], ['VGUI_System010', 'ISystem'], ['VGUI_Scheme010', 'IScheme_Manager']];
   var leafInts = { at: 0, size: 0 }, vtables = {}, classOfVtable = null, tables = null, proxyFor = null, rawCall = null, guestPanels = new Set();
+  // Red and blue of n vertices' colour and specular bytes, in place (see the IMesh unlocks in before)
+  function swapVertexColors(desc, n) {
+    if (!desc) return;
+    var u8 = rt.u8;
+    for (var k = 0; k < 2; k++) {
+      var stride = rt.r32(desc + 16 + k * 4) | 0, p = rt.r32(desc + 100 + k * 4) >>> 0;
+      if (stride <= 0 || !p) continue;
+      for (var v = 0, end = p + n * stride; p < end; p += stride) { v = u8[p]; u8[p] = u8[p + 2]; u8[p + 2] = v; }
+    }
+  }
   // Same shape as the shader adapters in lifted.js: a guest object is {vtable, native}. A slot with no wrapper counts in softSlots and answers 0.
   function adapters() {
     tables = Module.p2tables();
@@ -341,6 +351,11 @@ Module.p2client = (function () {
       if (kvArg && a[kvArg]) { a[kvArg] = kvToNative(a[kvArg] >>> 0, 0); report.materialKVs = (report.materialKVs || 0) + 1; }
       // The fork's IndexDesc_t::m_nIndexSize is one byte where Portal 2 reads four: start the client's MeshDesc_t zeroed so the upper bytes are 0.
       if (cls === 'IMesh' && r.name === 'LockMesh' && a[3]) rt.u8.fill(0, a[3] >>> 0, (a[3] >>> 0) + natives.meshDescSize);
+      // The client writes vertex colours in D3DCOLOR byte order (B, G, R, A); the fork's GL path reads the bytes as R, G, B, A (its own mesh
+      // builder swaps them, OPENGL_SWAP_COLORS). Swap red and blue of what the client wrote before the fork takes the vertices: unswapped,
+      // an orange portal's edge glowed blue and a blue one's red. VertexDesc_t (the fork's, at the start of MeshDesc_t): colour and specular
+      // sizes at 16 and 20, their pointers at 100 and 104.
+      if (cls === 'IMesh' && (r.name === 'UnlockMesh' || r.name === 'Unlock') && a[1] > 0) swapVertexColors(a[r.name === 'UnlockMesh' ? 3 : 2] >>> 0, a[1] | 0);
       // Per-call bookkeeping for debugging (?clientlog): building these strings for every proxied call cost about a tenth of each frame
       if (clientLog) { report.vguiCalls = (report.vguiCalls || 0) + 1; var vn = report.vguiNames = report.vguiNames || {}, vk = cls + '.' + r.name; vn[vk] = (vn[vk] || 0) + 1; if (cls === 'ISurface' && /^Draw(SetText|Unicode|PrintText)/.test(r.name) && (report.textLog = report.textLog || []).length < 60) report.textLog.push(vk + '(' + a.slice(1).map(function (v) { return typeof v === 'number' ? v.toString(16) : v; }).join(',') + ')'); (report.vguiLog = report.vguiLog || []).push(cls + '.' + r.name + '(' + a.slice(1).map(function (v) { return typeof v === 'number' ? v.toString(16) : v; }).join(',') + ') from ' + (rt.r32(regs.esp.value >>> 0) - base).toString(16)); if (report.vguiLog.length > 40) report.vguiLog.shift(); }
       if (kvNative && cls === 'IPanel') return { after: function () { if (r.name === 'RequestInfo') kvCopyBack(kvNative, kvGuest); table.get(natives.kv[2])(kvNative); } };
@@ -360,6 +375,10 @@ Module.p2client = (function () {
     // on the fork's surface. As a soft interface every vgui_screen (chamber signs, indicator panels) drew nothing.
     var panel3d = rt.malloc(24);
     rt.provide('MatSystemSurface006', rt.iface('MatSystemSurface006', { 164: function () { for (var k = 0; k < 6; k++) rt.w32(panel3d + k * 4, at(8 + k * 4)); Module.wasmTable.get(natives.renderView)(-13, panel3d); return undefined; } }));
+    // IResourceAccessControl (VResourceAccessControl001): IsAccessAllowed(type, name) is slot 12. A new particle effect asks it with type 3
+    // (particle system) and takes the "error" definition when refused, so as a soft interface every particle effect (portal edges, the
+    // portal gun, sparks, dust) ran the error system's empty debug material and drew nothing. Everything is allowed.
+    rt.provide('VResourceAccessControl001', rt.iface('VResourceAccessControl001', { 12: function () { return 1; } }));
     report.proxy = proxyFor;
     // The material system's slots come from the private SDK, unchecked against the binary except where noted. IMaterial and ITexture results cross as proxies.
     rt.provide('VMaterialSystem080', proxyFor('IMaterialSystem', natives.materials));
