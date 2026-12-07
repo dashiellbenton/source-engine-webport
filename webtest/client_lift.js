@@ -790,7 +790,13 @@ Module.p2client = (function () {
       if (slot === 26) { if (!exposure) startExposure(); report.views = (report.views || 0) + 1; report.viewMs = (report.viewMs || 0) + performance.now() - t; }
       else { (report.levelCalls = report.levelCalls || []).push(slot + ' ' + Math.round(performance.now() - t) + ' ms'); if (slot !== 34) console.log('[client.so] level call ' + slot + ' (' + Math.round(performance.now() - t) + ' ms) t=' + performance.now().toFixed(0)); }
     }
-    catch (err) { diff(); guestFailed('level ' + slot, err, sp, ftop); if (slot !== 26) console.log('[client.so] level call ' + slot + ' failed: ' + String(err && err.stack || err).slice(0, 1500)); }
+    catch (err) {
+      // Before esp goes back: words on the guest stack that point into client.so, as image offsets (return addresses among them)
+      var ra = [], at = regs.esp.value >>> 0;
+      for (var q = 0; q < 0x2000 && ra.length < 24; q += 4) { var v = (rt.r32(at + q) - base) >>> 0; if (v >= 0x10000 && v < (report.imageBytes || 0)) ra.push(v.toString(16)); }
+      diff(); guestFailed('level ' + slot, err, sp, ftop);
+      if (slot !== 26) console.log('[client.so] level call ' + slot + ' failed: guest stack ' + ra.join(' ') + ' ' + String(err && err.stack || err).slice(0, 1500));
+    }
   }
   function clientMethod(obj, slot, a, b) {
     var sp = regs.esp.value, ftop = regs.ftop.value, calls = report.entityCalls = report.entityCalls || {};

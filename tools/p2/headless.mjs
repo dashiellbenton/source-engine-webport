@@ -4,6 +4,7 @@
 //   curl -s 127.0.0.1:8799/shot?path=/abs/out.png       screenshot;  /console?n=50 recent console lines;  /goto?url=...  /quit
 //   /rec?dir=/abs/frames  starts saving screencast frames (JPEG, named by capture time in ms); /rec?stop=1 stops (tools/p2/demo/video.sh)
 //   HEADLESS_PORT=8800: a second instance's control port (default 8799)
+//   /weval?w=N  evaluate in pthread worker N (shared memory: HEAPU32), for a hung main thread
 //   /pause   call stack of whatever the page runs right now (works when it hangs)
 //   /mouse?x=&y=&steps=  /wheel?dy=  /click?x=&y=  /key?down=w|up=w|press=Space   real input
 //   curl -s '127.0.0.1:8799/profile?ms=3000&n=40'      CPU profile: the n functions with the most self time (&by=total: inclusive; &callers=fn: who calls fn)
@@ -47,6 +48,8 @@ http.createServer(async (req, res) => {
     let out;
     if (u.pathname === '/eval') out = await page.evaluate(`(async () => { return (${body}); })()`);
     else if (u.pathname === '/shot') { const c = u.searchParams.get('clip'); await page.screenshot({ path: u.searchParams.get('path'), quality: u.searchParams.get('path').endsWith('.jpg') ? 90 : undefined, clip: c ? (([x, y, width, height]) => ({ x, y, width, height }))(c.split(',').map(Number)) : undefined }); out = 'ok'; } // &clip=x,y,w,h: part of the page (the canvas)
+    // /weval: evaluate in a pthread worker, which shares the page's memory (HEAPU32 there): reads guest memory while the main thread hangs
+    else if (u.pathname === '/weval') { const ws = page.workers(); const w = ws[+(u.searchParams.get('w') || 0)]; out = w ? await w.evaluate(`(() => { return (${body}); })()`) : 'no worker (' + ws.length + ')'; }
     else if (u.pathname === '/console') out = log.slice(-(+u.searchParams.get('n') || 50));
     else if (u.pathname === '/goto') { log.length = 0; await page.goto(u.searchParams.get('url') || url); out = 'ok'; }
     else if (u.pathname === '/profile') {

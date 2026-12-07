@@ -105,7 +105,13 @@ Module.p2adapters = function (rt, regs, natives, tables, o) {
       if (cls === 'IPhysicsCollision' && r.name === 'TraceBox' && r.a.length !== 8 && a[1]) a[1] = forkRay(a[1] >>> 0);
       var hook = o.before ? o.before(cls, r, a) : null, retAddr = globalThis.__proxyWatch ? rt.r32(regs.esp.value >>> 0) >>> 0 : 0, entryEsp = regs.esp.value >>> 0;
       if (hook && hook.skip) return hook.value;
-      var v = f.apply(null, a);
+      var v;
+      try { v = f.apply(null, a); }
+      catch (err) { // which guest code handed the native side a dead object: its return address, as a client.so offset (first few only)
+        var fails = adapterFails[cls + '.' + r.name] = (adapterFails[cls + '.' + r.name] || 0) + 1;
+        if (fails <= 3) { var cb = Module.p2client && Module.p2client.report.imageBase; console.log('[adapter] ' + cls + '.' + r.name + ' threw (' + String(err && err.message || err) + ') self 0x' + (a[0] >>> 0).toString(16) + ' from ' + (cb ? 'client+' + ((rt.r32(entryEsp) - cb) >>> 0).toString(16) : '0x' + (rt.r32(entryEsp) >>> 0).toString(16)) + (cb ? ' stack ' + guestStackWords(rt, entryEsp, cb, Module.p2client.report.imageBytes) : '')); }
+        throw err;
+      }
       if (hook && hook.after) hook.after(v);
       if (globalThis.__proxyWatch) globalThis.__proxyWatch(cls, r.name, a, v, retAddr, entryEsp); // tests and probes (retAddr: the guest's return address, entryEsp its stack)
       if (globalThis.__traceLog && cls === 'IPhysicsCollision' && r.name === 'TraceBox' && r.a.length !== 8) { var tb = a[r.a.length] >>> 0, rb = a[1] >>> 0; globalThis.__traceLog.push({ op: 'pcTraceBox', start: [0, 4, 8].map(function (o) { return rt.dv.getFloat32(rb + o, true); }), delta: [16, 20, 24].map(function (o) { return rt.dv.getFloat32(rb + o, true); }), ext: [48, 52, 56].map(function (o) { return rt.dv.getFloat32(rb + o, true); }), frac: rt.dv.getFloat32(tb + 44, true), solid: rt.u8[tb + 55], collide: (a[r.a.length === 5 ? 2 : 4] >>> 0).toString(16) }); } // tests
@@ -561,3 +567,15 @@ Module.p2soundEmitter = function (rt, regs) {
   for (var k = 0; k < 60; k++) slots[k] = k === 0 || k === 3 ? function () { return 1; } : k < 10 || k === 16 || off.indexOf(k) >= 0 ? function () { return 0; } : call(k);
   return rt.iface('VSoundEmitter003', slots);
 };
+
+var adapterFails = {};
+// Words on the guest stack from esp up that point into a lifted image (base, size): its return addresses among them, as offsets
+function guestStackWords(rt, esp, base, size) {
+  var out = [];
+  for (var q = 0; q < 0x1000 && out.length < 16; q += 4) {
+    var w = rt.r32(esp + q) >>> 0, v = (w - base) >>> 0;
+    if (v >= 0x10000 && v < size) out.push(v.toString(16));
+    else if (w >= 0x10000 && w + 4 <= rt.u8.length) { var vt = (rt.r32(w) - base) >>> 0; if (vt >= 0x10000 && vt < size) out.push('obj(vt ' + vt.toString(16) + ')'); } // an object of the image's classes
+  }
+  return out.join(' ');
+}
