@@ -57,7 +57,9 @@ function exitTriggers(bsp) {
   // calls the transition script itself
   const floor = bsp.ents.find((e) => e.classname === 'trigger_once' && e.outputs.some((o) => /^OnTrigger \S*departure_elevator-close/.test(o)))
     || bsp.ents.find((e) => /^trigger_(once|multiple)$/.test(e.classname) && e.outputs.some((o) => /@transition_from_map\x1bTrigger|@transition_from_mapTrigger/.test(o)))
-    || bsp.ents.find((e) => e.classname === 'trigger_once' && e.targetname === 'transition_trigger');
+    || bsp.ents.find((e) => e.classname === 'trigger_once' && e.targetname === 'transition_trigger')
+    // sp_a2_bts3, bts4: an unnamed trigger at the end of the map runs the transition script
+    || bsp.ents.find((e) => /^trigger_(once|multiple)$/.test(e.classname) && e.outputs.some((o) => /^OnStartTouch @transition_script\x1bRunScriptCode\x1bTransitionFromMap\(\)/.test(o)));
   return { approach: approach && center(bsp, approach), floor: floor && { at: center(bsp, floor), box: worldBox(bsp, floor) } };
 }
 async function moveTo(p, pitch = 0, yaw = 0) {
