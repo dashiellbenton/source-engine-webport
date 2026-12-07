@@ -45,7 +45,7 @@
     <h2>3. Play</h2>
     <div class="row">
       <select id="which"></select>
-      <input id="map" placeholder="start map (empty: menu)" title="Map to start on; empty starts at the main menu. Portal's menu isn't drawn yet, so it starts in a map.">
+      <input id="map" placeholder="start map (empty: menu)" title="Map to start on; empty starts at the main menu.">
       <button class="primary" id="start">Start</button>
     </div>
   </section>
@@ -58,8 +58,8 @@ import { pickInstall, rememberedInstall, reopenInstall, openPack, loadLibs, libs
 
 const $ = (id) => document.getElementById(id);
 const status = (text, cls) => { $('status').textContent = text; $('status').className = cls || ''; };
-// Portal 2 starts at its main menu; Portal's menu isn't drawn yet, so it starts in its first map
-const START = { portal: 'testchmb_a_00', portal2: '' };
+// Both games start at their main menu
+const START = { portal: '', portal2: '' };
 let picked = null, libs = new Map();
 
 isolate().then((err) => { if (err) status(err, err === 'Reloading...' ? '' : 'bad'); });

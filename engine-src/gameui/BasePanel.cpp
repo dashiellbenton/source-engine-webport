@@ -381,7 +381,7 @@ public:
 
 		// force to be always visible
 #ifdef __EMSCRIPTEN__
-		BaseClass::SetVisible(false); // Port: Portal2Menu is shown instead
+		BaseClass::SetVisible(!Portal2Menu_Wanted()); // Port: Portal2Menu is shown instead in Portal 2
 #else
 		BaseClass::SetVisible(true);
 #endif
@@ -1453,9 +1453,18 @@ void CBasePanel::DrawBackgroundImage()
 	}
 
 #ifdef __EMSCRIPTEN__
-	// Port: the fork asks for console/background_*, which Portal 2 does not ship; plain black until the real menu runs.
-	surface()->DrawSetColor( 0, 0, 0, alpha );
-	surface()->DrawFilledRect( 0, 0, wide, tall );
+	// Port: the fork asks for console/background_*, which Portal 2 does not ship; plain black until the real menu runs. Portal has them.
+	if ( Portal2Menu_Wanted() )
+	{
+		surface()->DrawSetColor( 0, 0, 0, alpha );
+		surface()->DrawFilledRect( 0, 0, wide, tall );
+	}
+	else
+	{
+		surface()->DrawSetColor( 255, 255, 255, alpha );
+		surface()->DrawSetTexture( iImageID );
+		surface()->DrawTexturedRect( 0, 0, wide, tall );
+	}
 #else
 	surface()->DrawSetColor( 255, 255, 255, alpha );
 	surface()->DrawSetTexture( iImageID );
@@ -1530,7 +1539,8 @@ void CBasePanel::HideForkMenu()
 void CBasePanel::CreateGameMenu()
 {
 #ifdef __EMSCRIPTEN__
-	new CPortal2Menu( this );
+	if ( Portal2Menu_Wanted() )
+		new CPortal2Menu( this );
 #endif
 	// load settings from config file
 	KeyValues *datafile = new KeyValues("GameMenu");

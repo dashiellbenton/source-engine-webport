@@ -44,20 +44,23 @@ function readBsp(map) {
   for (let k = 0; k < ml / 48; k++) { const f = (i) => d.readFloatLE(mo + k * 48 + i * 4); models.push({ mins: [f(0), f(1), f(2)], maxs: [f(3), f(4), f(5)] }); }
   return { ents, models };
 }
-const center = (bsp, e) => {
+// World bounds of a brush entity: a brush model is stored relative to its entity's origin (an entity without an origin key sits at 0)
+const worldBox = (bsp, e) => {
   const o = (e.origin || '0 0 0').split(' ').map(Number), m = bsp.models[+String(e.model || '').slice(1)];
-  if (!m) return o;
-  const c = [0, 1, 2].map((k) => (m.mins[k] + m.maxs[k]) / 2);
-  return Math.hypot(c[0], c[1], c[2]) < 1 ? o : c; // a model built around its own origin (moved brush) is centered there
+  if (!m) return { mins: o, maxs: o };
+  return { mins: m.mins.map((v, k) => v + o[k]), maxs: m.maxs.map((v, k) => v + o[k]) };
 };
+const center = (bsp, e) => { const b = worldBox(bsp, e); return [0, 1, 2].map((k) => (b.mins[k] + b.maxs[k]) / 2); };
 function exitTriggers(bsp) {
   const approach = bsp.ents.find((e) => e.classname === 'trigger_once' && /source_elevator_door_open_trigger$/.test(e.targetname || ''));
   // the departure elevator's floor; maps without one (sp_a1_intro7, sp_a1_wakeup) end in a trigger that starts the transition relay or
   // calls the transition script itself
   const floor = bsp.ents.find((e) => e.classname === 'trigger_once' && e.outputs.some((o) => /^OnTrigger \S*departure_elevator-close/.test(o)))
     || bsp.ents.find((e) => /^trigger_(once|multiple)$/.test(e.classname) && e.outputs.some((o) => /@transition_from_map\x1bTrigger|@transition_from_mapTrigger/.test(o)))
-    || bsp.ents.find((e) => e.classname === 'trigger_once' && e.targetname === 'transition_trigger');
-  return { approach: approach && center(bsp, approach), floor: floor && { at: center(bsp, floor), model: bsp.models[+String(floor.model).slice(1)] } };
+    || bsp.ents.find((e) => e.classname === 'trigger_once' && e.targetname === 'transition_trigger')
+    // sp_a2_bts3, bts4: an unnamed trigger at the end of the map runs the transition script
+    || bsp.ents.find((e) => /^trigger_(once|multiple)$/.test(e.classname) && e.outputs.some((o) => /^On(StartTouch|Trigger) @transition_script\x1bRunScriptCode\x1bTransitionFromMap\(\)/.test(o)));
+  return { approach: approach && center(bsp, approach), floor: floor && { at: center(bsp, floor), box: worldBox(bsp, floor) } };
 }
 async function moveTo(p, pitch = 0, yaw = 0) {
   await cmd(`setpos ${p[0]} ${p[1]} ${p[2]}`); await sleep(400); await cmd(`lifted_setang ${pitch} ${yaw} 0`); await sleep(600);
@@ -90,8 +93,9 @@ async function verify(map, next, first) {
   const ex = exitTriggers(readBsp(map));
   if (!ex.floor) { ok('exit', false, 'no departure elevator floor trigger found in the map'); return r; }
   if (ex.approach) { await moveTo(ex.approach); await sleep(4000); }
-  const fl = ex.floor.model, local = fl && Math.hypot((fl.mins[0] + fl.maxs[0]) / 2, (fl.mins[1] + fl.maxs[1]) / 2, (fl.mins[2] + fl.maxs[2]) / 2) < 1;
-  const stand = [ex.floor.at[0], ex.floor.at[1], fl ? (local ? ex.floor.at[2] : 0) + fl.mins[2] + 2 : ex.floor.at[2]];
+  // just under the trigger's top: the player drops onto the elevator floor inside it. Lower, the player can end up inside the floor
+  // clip or the car itself (sp_a2_laser_stairs: "setpos into world", and the car, blocked by the player, never left)
+  const stand = [ex.floor.at[0], ex.floor.at[1], ex.floor.box.maxs[2] - 2];
   await moveTo(stand); r.shots.push(await shot(dir, '4_elevator'));
   let arrived = false;
   for (let k = 0; k < 45; k++) { await sleep(2000); s = await state(); if (s.map === next) { arrived = true; break; } if (k === 10) r.shots.push(await shot(dir, '5_elevator_ride')); }

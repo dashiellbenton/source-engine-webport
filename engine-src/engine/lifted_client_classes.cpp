@@ -106,6 +106,23 @@ void CLiftedClientNetworkable::Release()
 	delete this;
 }
 
+// The guest client's LevelShutdown releases every networked entity itself (its CClientEntityList::Release). In the real engine that list
+// is the engine's too, so nothing is left to delete; here the engine keeps its own, so forget those proxies without calling the guest
+// again. Otherwise the next map deletes "existing" entities at reused indices, a second Release on freed guest memory.
+void LiftedClient_ForgetEntities()
+{
+	for (int i = 0; i < MAX_EDICTS; i++)
+	{
+		if (s_pClientNet[i])
+		{
+			delete s_pClientNet[i];
+			s_pClientNet[i] = NULL;
+		}
+	}
+	s_nClientEnts = 0;
+	s_nHighest = -1;
+}
+
 static CLiftedClientNetworkable *Wrap(int guest, int index)
 {
 	CLiftedClientNetworkable *n = new CLiftedClientNetworkable;

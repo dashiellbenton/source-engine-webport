@@ -608,6 +608,8 @@ void CL_ClearState ( void )
 		g_ClientDLL->LevelShutdown();
 		extern void LiftedClient_Level( int slot, int arg );
 		LiftedClient_Level( 7, 0 );
+		extern void LiftedClient_ForgetEntities();
+		LiftedClient_ForgetEntities(); // the guest released them all
 	}
 
 	R_LevelShutdown();

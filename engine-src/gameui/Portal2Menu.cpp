@@ -915,6 +915,14 @@ void Portal2Loading_SetMap(const char *mapName) { Q_strncpy(s_loadingMap, mapNam
 
 static CPortal2Menu *s_portal2Menu;
 
+bool Portal2Menu_Wanted()
+{
+	static int s_wanted = -1;
+	if (s_wanted < 0)
+		s_wanted = g_pFullFileSystem->FileExists(k_MainMenuRes, "GAME") ? 1 : 0;
+	return s_wanted == 1;
+}
+
 CPortal2Menu::CPortal2Menu(Panel *parent) : BaseClass(parent, "Portal2Menu"), m_transitionState(0), m_autosaveAt(0.0), m_uploadCheckAt(0.0), m_inLevel(false), m_built(false), m_logo(-1), m_dialogX(0), m_dialogY(0), m_dialogW(0), m_dialogT(0), m_trapRow(-1)
 {
 	s_portal2Menu = this;

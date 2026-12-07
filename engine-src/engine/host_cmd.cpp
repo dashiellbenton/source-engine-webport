@@ -971,6 +971,22 @@ CON_COMMAND( reload, "Reload the most recent saved game (add setpos to jump to c
 		remember_location = true;
 	}
 
+#ifdef __EMSCRIPTEN__
+	// -liftedserver can't restore saves yet (host_saverestore.cpp LoadGame starts the save's map fresh). The most recent save can be
+	// the previous map's when this one autosaves only on a trigger further in (sp_a3_crazy_box), and dying before it sent the player
+	// back a whole map. Restart the map being played instead, which is what loading its own autosave amounted to anyway.
+	if ( CommandLine()->FindParm( "-liftedserver" ) )
+	{
+		char map[MAX_OSPATH];
+		Q_strncpy( map, sv.GetMapName(), sizeof( map ) );
+		SCR_BeginLoadingPlaque();
+		Host_Disconnect( false );
+		Msg( "Lifted server can't restore saves yet: restarting %s\n", map );
+		HostState_NewGame( map, remember_location, false );
+		return;
+	}
+#endif
+
 	// See if there is a most recently saved game
 	// Restart that game if there is
 	// Otherwise, restart the starting game map
