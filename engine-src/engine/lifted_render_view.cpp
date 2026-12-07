@@ -15,6 +15,7 @@
 #include "gl_model_private.h"
 #include "mathlib/mathlib.h"
 #include "materialsystem/imaterialsystem.h"
+#include "VGuiMatSurface/IMatSystemSurface.h"
 #include <unordered_map>
 #include "tier0/memdbgon.h"
 
@@ -183,6 +184,7 @@ static void GuestFrustumFromFork(float *f)
 
 // Native 34. a: the guest's arguments after `this` (pointers already unwrapped by the page). Slots are Portal 2's. Float results come
 // back as the double; GetLightAtPoint (27) writes its colorVec to a[-1], the hidden result pointer the page passes there.
+extern IMatSystemSurface *g_pMatSystemSurface;
 static int s_nSkipped;
 double LiftedRenderView(int slot, int *a)
 {
@@ -202,6 +204,20 @@ double LiftedRenderView(int slot, int *a)
 	{
 		memcpy((void *)a[0], s_LastPush51, sizeof(s_LastPush51));
 		return 0;
+	}
+	if (slot == -13)
+	{
+		// IMatSystemSurface::DrawPanelIn3DSpace for the page (Portal 2's MatSystemSurface006 slot 164), the arguments as the guest pushed
+		// them: VPANEL, const VMatrix *panelCenterToWorld, pixel width, pixel height, world width and height as raw floats. The panels are
+		// native vgui panels (the guest's forward to them), so the fork's surface paints them in 3D the way it paints its own. As a soft
+		// slot nothing drew: chamber signs, indicator panels and the other vgui_screen entities were missing in the world.
+		if (!g_pMatSystemSurface || !a[0] || !a[1])
+			return 0;
+		float flWorldWidth, flWorldHeight;
+		memcpy(&flWorldWidth, &a[4], 4);
+		memcpy(&flWorldHeight, &a[5], 4);
+		g_pMatSystemSurface->DrawPanelIn3DSpace((vgui::VPANEL)(unsigned)a[0], *(const VMatrix *)a[1], a[2], a[3], flWorldWidth, flWorldHeight);
+		return 1;
 	}
 	if (slot == -11)
 	{

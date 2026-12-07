@@ -246,6 +246,18 @@ Module.p2client = (function () {
         var stArgs = rt.malloc(48); report.stencilLog = []; // tests: the last states set
         return function () { var sp = at(8); if (report.stencilLog) { report.stencilLog.push([0, 4, 8, 12, 16, 20, 24, 28].map(function (o) { return o ? rt.r32(sp + o) >>> 0 : rt.u8[sp]; }).join(',')); if (report.stencilLog.length > 12) report.stencilLog.shift(); } rt.w32(stArgs, sp); Module.wasmTable.get(natives.renderView)(-11, stArgs); return undefined; };
       }
+      // GetLevelNameShort (Portal 2 only): the map name without "maps/" and ".bsp", from the fork's GetLevelName. Unanswered, the chamber
+      // signs (CVGUI_SP_ProgressSignScreen) never found their map in scripts/vscripts/transitions/sp_lightboard_icons.txt and showed "00"
+      // with no icons.
+      if (cls === 'IVEngineClient' && r.name === 'GetLevelNameShort') {
+        var lnRow = tables.IVEngineClient.filter(function (x) { return x.name === 'GetLevelName' && x.w !== undefined; })[0], shortName = rt.malloc(260), shortFrom = -1;
+        return function () {
+          var full = table.get(natives.wrappers[lnRow.w])(natives.engineClient) >>> 0, s = full ? rt.cstr(full) : '';
+          s = s.replace(/^.*[\/\\]/, '').replace(/\.bsp$/i, '').slice(0, 255);
+          if (s !== shortFrom) { for (var i = 0; i < s.length; i++) rt.u8[shortName + i] = s.charCodeAt(i) & 255; rt.u8[shortName + s.length] = 0; shortFrom = s; }
+          return shortName;
+        };
+      }
       // The engine's BSP tree query as Portal 2's ISpatialQuery (spatialQuery below), instead of the raw native one
       if (cls === 'IVEngineClient' && r.name === 'GetBSPTreeQuery') return function () { return spatialQuery(); };
       // ISurface's Color overloads of DrawSetColor (14) and DrawSetTextColor (24) take the colour as one packed 32-bit value (r, g, b, a
@@ -343,6 +355,11 @@ Module.p2client = (function () {
     var schemeObj = table.get(natives.wrappers[smRow('GetIScheme').w])(natives.list[5], defScheme);
     if (schemeObj) classOfVtable.set(rt.r32(schemeObj), 'IScheme');
     IFACES.forEach(function (x, k) { var cls = x[1] === 'IScheme_Manager' ? 'ISchemeManager' : x[1]; rt.provide(x[0], proxyFor(cls, natives.list[k])); });
+    // IMatSystemSurface (MatSystemSurface006): the client uses it only for DrawPanelIn3DSpace (slot 164, after ISurface's 151 slots and
+    // IMatSystemSurface's first 13), which C_VGuiScreen calls to draw its panel in the world. Render view native slot -13 makes the call
+    // on the fork's surface. As a soft interface every vgui_screen (chamber signs, indicator panels) drew nothing.
+    var panel3d = rt.malloc(24);
+    rt.provide('MatSystemSurface006', rt.iface('MatSystemSurface006', { 164: function () { for (var k = 0; k < 6; k++) rt.w32(panel3d + k * 4, at(8 + k * 4)); Module.wasmTable.get(natives.renderView)(-13, panel3d); return undefined; } }));
     report.proxy = proxyFor;
     // The material system's slots come from the private SDK, unchecked against the binary except where noted. IMaterial and ITexture results cross as proxies.
     rt.provide('VMaterialSystem080', proxyFor('IMaterialSystem', natives.materials));
