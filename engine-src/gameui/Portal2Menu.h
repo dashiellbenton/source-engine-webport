@@ -51,3 +51,5 @@ bool Portal2Loading_SetProgress(float fraction);
 void Portal2Loading_Stop();
 void Portal2Loading_SetMap(const char *mapName);
 void Portal2Menu_ShowMessage(const char *text);
+// Portal 2's layout files are in the install: the stand-in menu runs. Otherwise (Portal) the fork's own menu shows.
+bool Portal2Menu_Wanted();
