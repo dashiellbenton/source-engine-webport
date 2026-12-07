@@ -33,7 +33,8 @@ const browser = await chromium.launch({
 const [vw, vh] = (process.env.HEADLESS_SIZE || '1280x800').split('x').map(Number);
 const page = await browser.newPage({ viewport: { width: vw, height: vh } });
 const log = [];
-page.on('console', (m) => { log.push(m.text()); if (log.length > 20000) log.shift(); });
+// Emscripten's warning for getrusage (asked every frame in Portal mode) would push everything else out of the buffer
+page.on('console', (m) => { const t = m.text(); if (t.startsWith('warning: unsupported syscall: __syscall_getrusage')) return; log.push(t); if (log.length > 20000) log.shift(); });
 page.on('pageerror', (e) => log.push('pageerror: ' + (e.stack || e.message)));
 // A CDP session made before anything runs: a session made later can't attach while the page's main thread is stuck in a loop
 const cdp0 = await page.context().newCDPSession(page);
