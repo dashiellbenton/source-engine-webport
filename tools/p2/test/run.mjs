@@ -61,8 +61,8 @@ const helpers = `(() => {
   T.sorigin = () => T.vec(T.srv().rt, T.splayer() + T.sfield('CBaseEntity', 'm_vecAbsOrigin'));
   T.sangles = () => T.vec(T.srv().rt, T.splayer() + T.sfield('CBasePlayer', 'pl.v_angle'));
   T.scurtime = () => { const rt = T.srv().rt, g = rt.r32(T.sbase() + 0x129801c); return rt.dv.getFloat32(g + 12, true); };
-  // Client: the local player is entity 1 of client.so's entity list (0x18ab594); its origin as the client renders it
-  T.cplayer = () => { const rt = T.cli().rt, L = rt.r32(T.cbase() + 0x18ab594) >>> 0; return rt.r32(L + 4 + 1 * 16) >>> 0; }; // CEntInfo: entity pointer at +4 of each 16-byte entry
+  // Client: the local player is entity 1 of client.so's entity list (0x18aa594); its origin as the client renders it
+  T.cplayer = () => { const rt = T.cli().rt, L = rt.r32(T.cbase() + 0x18aa594) >>> 0; return rt.r32(L + 4 + 1 * 16) >>> 0; }; // CEntInfo: entity pointer at +4 of each 16-byte entry
   T.corigin = () => T.vec(T.cli().rt, T.cplayer() + T.cfield('C_BaseEntity', 'm_vecAbsOrigin'));
   // The view the player saw last frame: the client's first Push3DView to the screen that frame (client_lift.js records it): origin, angles, fov
   T.cview = () => { const v = T.cli().report.mainView || [0, 0, 0, 0, 0, 0, 0]; return { origin: v.slice(0, 3), angles: v.slice(3, 6), fov: v[6] }; };
@@ -70,7 +70,7 @@ const helpers = `(() => {
   T.scvar = (n) => { const rt = T.srv().rt, v = rt.cvars.get(n); return v ? rt.cstr(rt.r32(v + 36) >>> 0) : null; };
   T.cmd = (c) => { const f = resolveGlobalSymbol('p2_cmd').sym, p = stringToNewUTF8(c); f(p); _free(p); };
   // The lifted client's HUD close caption element (CHudCloseCaption, found through the HUD by name) and its visible lines (CUtlVector at +0x1cc, count +0x1d8)
-  T.captionLines = () => { const c = T.cli(), rt = c.rt, b = T.cbase(); const hud = rt.call(b + 0xb18830, -1) >>> 0, el = rt.call(b + 0xb194c0, hud, b + 0x120edec) >>> 0; return el ? rt.r32(el + 0x1d8) : -1; };
+  T.captionLines = () => { const c = T.cli(), rt = c.rt, b = T.cbase(); const hud = rt.call(b + 0xb18840, -1) >>> 0, el = rt.call(b + 0xb194d0, hud, b + 0x120edec) >>> 0; return el ? rt.r32(el + 0x1d8) : -1; };
   T.clientErrors = () => (T.cli().report.clientErrors || []).concat(T.cli().report.panelErrors || []);
   return 'ok';
 })()`;
@@ -254,7 +254,7 @@ test('an instructor hint reaches the client', async () => {
 test('models drawn one at a time reach the screen (Wheatley)', async () => {
   // NPCs, flexed and translucent models go through IVModelRender DrawModelSetup/DrawModelExecute, not the batched arrays; drawing
   // Wheatley's own entity directly must reach the studio renderer
-  const drawn = await state(`(() => { const cl = T.cli().rt, b = T.cbase(), L = cl.r32(b + 0x18ab594) >>> 0, e = T.sents().find((x) => x.name === '@sphere');
+  const drawn = await state(`(() => { const cl = T.cli().rt, b = T.cbase(), L = cl.r32(b + 0x18aa594) >>> 0, e = T.sents().find((x) => x.name === '@sphere');
     const ce = cl.r32(L + 4 + e.i * 16) >>> 0, mr = Module.wasmTable.get(T.cli().natives.modelRender), a = cl.malloc(8), n0 = mr(-26, a), inst = cl.malloc(4); cl.u8[inst] = 255;
     const r = cl.method(ce + 4, 9, 1, inst); return [r, mr(-26, a) - n0]; })()`);
   assert(drawn[0] && drawn[1] === 1, `Wheatley's DrawModel returned ${drawn[0]} and drew ${drawn[1]} models`);
@@ -321,10 +321,10 @@ test('wake-up exercise: look up, look down, see the art, then the bed shows E SL
   await state("(T.cmd('setpos -8630 1655 28'), 0)"); await look(0, 0);
   const unlocked = `(() => { const e = ${ent('return_to_bed_button')}; return !!e && !T.srv().rt.u8[e.e + T.sfield('CBaseButton', 'm_bLocked')]; })()`;
   assert(await waitFor(unlocked, 180000, 500), 'the announcer never got to unlocking the bed');
-  // The locator target on the bed: client.so's CLocatorPanel (0x196c0e8), 10 targets of 0x1dc bytes from +0x1d8: in use at +0x10, world
+  // The locator target on the bed: client.so's CLocatorPanel (0x196b0e8), 10 targets of 0x1dc bytes from +0x1d8: in use at +0x10, world
   // position at +4, flags at +0x1c (bit 0: drawn on screen)
   await look(30, 90); await sleep(1500);
-  const shown = await state(`(() => { const rt = T.cli().rt, p = rt.r32(T.cbase() + 0x196c0e8) >>> 0; if (!p) return 'no locator panel';
+  const shown = await state(`(() => { const rt = T.cli().rt, p = rt.r32(T.cbase() + 0x196b0e8) >>> 0; if (!p) return 'no locator panel';
     for (let i = 0; i < 10; i++) { const t = p + 0x1d8 + i * 0x1dc; if (rt.u8[t + 0x10] && Math.abs(rt.dv.getFloat32(t + 4, true) + 8628) < 1) return rt.r32(t + 0x1c) & 1 ? 'shown' : 'hidden, flags ' + rt.r32(t + 0x1c).toString(16); }
     return 'no locator target on the bed'; })()`);
   assert(shown === 'shown', 'bed hint: ' + shown);
@@ -401,8 +401,8 @@ test('changelevel to sp_a1_intro2: the old level shuts down and the new one runs
   assert(!used, 'a physics object outlived its collision model: ' + used);
   const failedCall = log.find((l) => /\[client\.so\] level call \d+ failed/.test(l));
   assert(!failedCall, failedCall);
-  // The lifted client's pixel visibility system (client.so 0x194d700) has its view list again: index 0xffff is the torn-down state
-  const pv = await state('[0x7c, 0x7e, 0x80].map((o) => HEAPU16[(Module.p2client.report.imageBase + 0x194d700 + o) >> 1]).concat([HEAPU32[(Module.p2client.report.imageBase + 0x194d700 + 0x84) >> 2]])');
+  // The lifted client's pixel visibility system (client.so 0x194c700) has its view list again: index 0xffff is the torn-down state
+  const pv = await state('[0x7c, 0x7e, 0x80].map((o) => HEAPU16[(Module.p2client.report.imageBase + 0x194c700 + o) >> 1]).concat([HEAPU32[(Module.p2client.report.imageBase + 0x194c700 + 0x84) >> 2]])');
   assert(pv[1] !== 0xffff && pv[3], 'pixel visibility lists were not set up again: ' + JSON.stringify(pv) + ' | ' + log.filter((l) => /level call|missed/.test(l)).join(' ; '));
   const v0 = await probe('T.cli().report.views'); await sleep(3000); const v1 = await probe('T.cli().report.views');
   assert(v1 !== 'timeout' && v1 - v0 >= 30, 'views on the new level: ' + v0 + ' -> ' + v1 + ' in 3 s');

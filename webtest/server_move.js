@@ -296,7 +296,7 @@ Module.p2move = (function () {
     server.map = rt.cstr(map); server.level = 'running'; server.stubCalls = 0;
     try {
       server.state = 'levelinit'; watchFrom = performance.now();
-      // The engine makes the server's string tables before LevelInit; LevelInit writes to them (AddString from 0x4e2add)
+      // The engine makes the server's string tables before LevelInit; LevelInit writes to them (AddString from 0x4e2b3d)
       // With the engine's tables they were made in the engine's creation window (serverTables); here only the page's own container
       if (!server.engineTables && !tableList.length) { rt.method(server.dll, 12); server.stringTables = tableList.map(function (t) { return t.name; }); }
       server.levelInit = rt.method(server.dll, 2, rt.strAlloc(server.map), entities, oldLevel, landmark, loadGame ? 1 : 0, background ? 1 : 0) & 0xff;
@@ -842,7 +842,7 @@ Module.p2move = (function () {
     var d = rt.dv, t0 = performance.now();
     d.setFloat32(globals, realtime, true); d.setInt32(globals + 4, framecount, true); d.setFloat32(globals + 12, curtime, true);
     d.setFloat32(globals + 16, frametime, true); d.setInt32(globals + 24, tickcount, true); d.setFloat32(globals + 28, interval, true);
-    // ?serverwatch, tick 0 only: the list the physics frame walks after Simulate (server.so 0x8efbf8: global 0x12a4114, nodes of {handle, next},
+    // ?serverwatch, tick 0 only: the list the physics frame walks after Simulate (server.so 0x8efc68: global 0x12a4114, nodes of {handle, next},
     // handles resolved through the entity list at 0x11b0d9c, 24-byte entries, entity +4, serial +8), with each entity's RTTI class
     if (zeroWatch && !server.ticks) {
       try {
@@ -900,7 +900,7 @@ Module.p2move = (function () {
     // Portal 2 CUserCmds (0x60 bytes: vtable 0xd111c0, command_number 4, tick_count 8, viewangles 0xc, forward/side/up 0x18-0x20, buttons
     // 0x24, impulse byte 0x28, weaponselect 0x2c, weaponsubtype 0x30, random_seed 0x34, mousedx/dy 0x38/0x3a, Portal 2's own fields
     // after that left zero) for the player's ProcessUsercmds (CBasePlayer slot 453: cmds, numcmds, totalcmds, dropped, paused), as
-    // CServerGameClients::ProcessUsercmds (0x803ee0) does after reading. It returns the tick interval.
+    // CServerGameClients::ProcessUsercmds (0x803f50) does after reading. It returns the tick interval.
     if (slot === 9) {
       var playerEnt = args[0] ? rt.r32(args[0] + 12) >>> 0 : 0, src = b >>> 0, num = c | 0, total = d | 0;
       if (!playerEnt || !src || total <= 0 || (f & 255) || /[?&]nousercmds\b/.test(location.search)) return 0; // ?nousercmds: tests
@@ -992,7 +992,7 @@ Module.p2move = (function () {
     }
   }
   // Physics object lists come back from the fork's vphysics as native pointers, which the guest would call through their native vtables
-  // (the physics frame's GetPosition on an active object faulted at server.so 0x8fae0b): each entry becomes the object's proxy, the same one
+  // (the physics frame's GetPosition on an active object faulted at server.so 0x8fae7b): each entry becomes the object's proxy, the same one
   // the guest got when it created the object, so pointer comparisons still hold.
   var objectLists = {};
   // ?serverwatch: physics objects created or moved with a non-finite position or angles, with the object's name and the server.so return
@@ -1132,9 +1132,9 @@ Module.p2move = (function () {
       85: function () { return 0; },
       86: function () { return rt.malloc(rt.r32((regs.esp.value >>> 0) + 12) + 16); },
       87: function () { return 0; },
-      // LoadKeyValues(head, type, file, path), as in the client: straight to the server's own KeyValues::LoadFromFile at 0xb22780 (it opens and
-      // sizes through IBaseFileSystem slots 2 and 6, then asks 85-87, from 0xb2282c), reading through the real base part. This install's build.
-      78: function () { var sp = regs.esp.value >>> 0; server.loadKeyValues = (server.loadKeyValues || 0) + 1; return rt.call(lo + 0xb22780, rt.r32(sp + 8), rt.r32(sp + 4) + 4, rt.r32(sp + 16), rt.r32(sp + 20), 0) & 0xff; },
+      // LoadKeyValues(head, type, file, path), as in the client: straight to the server's own KeyValues::LoadFromFile at 0xb228d0 (it opens and
+      // sizes through IBaseFileSystem slots 2 and 6, then asks 85-87, from 0xb2297c), reading through the real base part. This install's build.
+      78: function () { var sp = regs.esp.value >>> 0; server.loadKeyValues = (server.loadKeyValues || 0) + 1; return rt.call(lo + 0xb228d0, rt.r32(sp + 8), rt.r32(sp + 4) + 4, rt.r32(sp + 16), rt.r32(sp + 20), 0) & 0xff; },
     }));
     ad.proxyFor('IBaseFileSystem', natives.fsBase);
     rt.w32(fs + 4, ad.vtables.IBaseFileSystem);
@@ -1233,7 +1233,7 @@ Module.p2move = (function () {
       if (altTicks) { var zero = rt.strAlloc('0'); rt.method(altTicks + 24, 0, zero); }
       if (server.dllInit) { server.state = 'gameinit'; watchFrom = performance.now(); server.gameInit = rt.method(dll, 1) & 0xff; }
       // PostInit (slot 30), which the engine calls after DLLInit: it sets constants the game reads later, among them the surface flags that
-      // block portals (server.so 0x801cf0 -> 0x564ab0 writes SURF_NOPORTAL to 0x118bd60). Uncalled, that mask stayed 0xffff and every
+      // block portals (server.so 0x801d60 -> 0x564b10 writes SURF_NOPORTAL to 0x118bd60). Uncalled, that mask stayed 0xffff and every
       // surface was a no-portal surface, so the map's portals never placed.
       if (server.dllInit) { server.state = 'postinit'; rt.method(dll, 30); server.postInit = 1; }
       // -liftedserver: the engine networks the lifted server's classes (GetAllServerClasses, slot 10), copied into its own layout (native 31)
@@ -1247,7 +1247,7 @@ Module.p2move = (function () {
     watchFrom = 0;
     server.refilled = 0;
     // Only the globals movement names get their stand-ins back. The sweep of 0x1298200-0x1298300 also filled plain data that happened to be
-    // zero, such as the CUtlLinkedList at 0x1298230: its grow size became a pointer and LevelInit's first insert grew it forever (0x8095a0).
+    // zero, such as the CUtlLinkedList at 0x1298230: its grow size became a pointer and LevelInit's first insert grew it forever (0x809610).
     Object.keys(faked).forEach(function (g) { if ((named[g] || !swept[g]) && !rt.r32(lo + +g)) { rt.w32(lo + +g, faked[g]); server.refilled++; } });
     if (saved.trace) rt.w32(lo + G.trace, saved.trace);
     if (saved.gamerules) rt.w32(lo + G.gamerules, saved.gamerules);
