@@ -325,6 +325,7 @@ def build(bld):
 			'lifted_server.cpp',
 			'lifted_client_classes.cpp',
 			'lifted_render_view.cpp',
+			'lifted_video.cpp',
 			'lifted_model_render.cpp',
 			'lifted_shadow_mgr.cpp',
 			'vgui_budgetpanel.cpp',
