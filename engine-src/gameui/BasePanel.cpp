@@ -1398,6 +1398,38 @@ void CBasePanel::OnLevelLoadingFinished()
 //-----------------------------------------------------------------------------
 // Draws the background image.
 //-----------------------------------------------------------------------------
+#ifdef __EMSCRIPTEN__
+#include "video/ivideoservices.h"
+// Port: Portal 2's menu background movie. Acts by the highest unlocked chapter: 1-3, 4-5, 6-7, 8, 9.
+static IVideoMaterial *s_pMenuMovie;
+static IMaterial *Portal2Menu_BackgroundMovie()
+{
+	static bool s_bTried;
+	if ( !s_bTried )
+	{
+		s_bTried = true;
+		if ( g_pVideo )
+		{
+			ConVarRef unlocked( "sv_unlockedchapters" );
+			int nChapter = unlocked.IsValid() ? unlocked.GetInt() : 1;
+			int nAct = nChapter >= 9 ? 5 : nChapter >= 8 ? 4 : nChapter >= 6 ? 3 : nChapter >= 4 ? 2 : 1;
+			char szFile[MAX_PATH];
+			Q_snprintf( szFile, sizeof( szFile ), "media/menu_act%02d.bik", nAct );
+			s_pMenuMovie = g_pVideo->CreateVideoMaterial( "VideoMaterial_MenuBackground", szFile, "GAME",
+				(VideoPlaybackFlags_t)( VideoPlaybackFlags::LOOP_VIDEO | VideoPlaybackFlags::NO_AUDIO ) );
+			if ( s_pMenuMovie )
+				s_pMenuMovie->StartVideo();
+			else
+				Warning( "Menu background movie %s didn't open\n", szFile );
+		}
+	}
+	if ( !s_pMenuMovie )
+		return NULL;
+	s_pMenuMovie->Update();
+	return s_pMenuMovie->GetMaterial();
+}
+#endif
+
 void CBasePanel::DrawBackgroundImage()
 {
 	if ( IsX360() && m_bCopyFrameBuffer )
@@ -1453,11 +1485,28 @@ void CBasePanel::DrawBackgroundImage()
 	}
 
 #ifdef __EMSCRIPTEN__
-	// Port: the fork asks for console/background_*, which Portal 2 does not ship; plain black until the real menu runs. Portal has them.
+	// Port: the fork asks for console/background_*, which Portal 2 does not ship. Portal 2's menu background is a looping Bink movie,
+	// media/menu_actNN.bik for the act the player has reached (video_bink, decoded with ffmpeg); black until it plays. Portal has the images.
 	if ( Portal2Menu_Wanted() )
 	{
 		surface()->DrawSetColor( 0, 0, 0, alpha );
 		surface()->DrawFilledRect( 0, 0, wide, tall );
+		IMaterial *pMovie = Portal2Menu_BackgroundMovie();
+		if ( pMovie && g_pMatSystemSurface )
+		{
+			// not a procedural ID: the surface would put its own regenerator on the movie's texture
+			static int s_nMovieTexture = -1;
+			if ( s_nMovieTexture == -1 )
+			{
+				s_nMovieTexture = surface()->CreateNewTextureID( false );
+				g_pMatSystemSurface->DrawSetTextureMaterial( s_nMovieTexture, pMovie );
+			}
+			float flMaxU = 1.0f, flMaxV = 1.0f;
+			s_pMenuMovie->GetVideoTexCoordRange( &flMaxU, &flMaxV );
+			surface()->DrawSetColor( 255, 255, 255, alpha );
+			surface()->DrawSetTexture( s_nMovieTexture );
+			surface()->DrawTexturedSubRect( 0, 0, wide, tall, 0.0f, 0.0f, flMaxU, flMaxV );
+		}
 	}
 	else
 	{

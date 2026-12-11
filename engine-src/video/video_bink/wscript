@@ -35,6 +35,16 @@ def build(bld):
 
 	libs = ['tier0','tier1','tier2','tier3','vstdlib', 'AVCODEC', 'AVUTIL', 'AVFORMAT']
 
+	# Port: the wasm build links static ffmpeg libraries (bink decoder and demuxer only, LGPL) from FFMPEG_DIR, built with emconfigure:
+	# --target-os=none --arch=x86_32 --enable-cross-compile --disable-asm --disable-everything --disable-pthreads
+	# --enable-decoder=bink,binkaudio_rdft,binkaudio_dct --enable-demuxer=bink --extra-cflags="-O2 -fPIC -pthread"
+	if bld.env.DEST_OS == 'wasm':
+		ff = os.environ.get('FFMPEG_DIR', os.path.expanduser('~/ffmpeg-src/install'))
+		for name, lib in (('AVFORMAT', 'avformat'), ('AVCODEC', 'avcodec'), ('AVUTIL', 'avutil')):
+			bld.env['INCLUDES_' + name] = [os.path.join(ff, 'include')]
+			bld.env['STLIBPATH_' + name] = [os.path.join(ff, 'lib')]
+			bld.env['STLIB_' + name] = [lib]
+
 	if bld.env.DEST_OS == 'win32':
 		libs += ['USER32']
 

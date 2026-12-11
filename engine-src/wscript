@@ -481,6 +481,9 @@ def configure(conf):
 	elif conf.env.GL:
 		projects['game'] += ['togl']
 
+	if conf.env.DEST_OS == 'wasm':
+		projects['game'] += ['video/video_bink']
+
 	if conf.env.DEST_OS == 'win32':
 		projects['game'] += ['utils/bzip2']
 		projects['dedicated'] += ['utils/bzip2']
@@ -679,5 +682,9 @@ def build(bld):
 			projects['game'] += ['togles']
 		elif bld.env.GL:
 			projects['game'] += ['togl']
+
+		# Port: Bink movies (menu background, elevator screens) through ffmpeg built for wasm (FFMPEG_DIR, see video/video_bink/wscript)
+		if bld.env.DEST_OS == 'wasm':
+			projects['game'] += ['video/video_bink']
 
 		bld.add_subproject(projects['game'])

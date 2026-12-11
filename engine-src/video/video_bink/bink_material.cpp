@@ -145,7 +145,6 @@ void CBinkMaterialRGBTextureRegenerator::RegenerateTextureBits( ITexture *pTextu
 	}*/
 
 	// Verify the destination texture is set up correctly
-	Assert( pVTFTexture->Format() == IMAGE_FORMAT_RGB888 );
 	Assert( pVTFTexture->RowSizeInBytes( 0 ) >= pVTFTexture->Width() * 4 );
 	Assert( pVTFTexture->Width() >= m_nSourceWidth );
 	Assert( pVTFTexture->Height() >= m_nSourceHeight );
@@ -155,6 +154,23 @@ void CBinkMaterialRGBTextureRegenerator::RegenerateTextureBits( ITexture *pTextu
 	int dstStride = pVTFTexture->RowSizeInBytes( 0 );
 
 	BYTE *pSrcData = m_SrcImage;
+
+	// Port: the texture is RGBA8888 (an RGB888 procedural texture stayed black under WebGL), so each pixel gains an opaque alpha
+	if ( pVTFTexture->Format() == IMAGE_FORMAT_RGBA8888 )
+	{
+		for ( int y = 0; y < m_nSourceHeight; y++ )
+		{
+			BYTE *pDst = pImageData;
+			const BYTE *pSrc = pSrcData;
+			for ( int x = 0; x < m_nSourceWidth; x++, pDst += 4, pSrc += 3 )
+			{
+				pDst[0] = pSrc[0]; pDst[1] = pSrc[1]; pDst[2] = pSrc[2]; pDst[3] = 255;
+			}
+			pImageData += dstStride;
+			pSrcData += m_nSourceWidth*3;
+		}
+		return;
+	}
 
 	for (int y = 0; y < m_nSourceHeight; y++ )
 	{
@@ -185,7 +201,10 @@ CBinkMaterial::CBinkMaterial() :
 	m_pFileName( nullptr ),
 	m_bInitCalled( false ),
 	m_AVFrame( nullptr ),
-	m_AVPkt( nullptr )
+	m_AVPkt( nullptr ),
+	m_AVFmtCtx( nullptr ),
+	m_AVIO( nullptr ),
+	m_hMovieFile( nullptr )
 {
 	memset( m_AVVideoData, 0, sizeof(m_AVVideoData) );
 	memset( m_AVVideoLinesize, 0, sizeof(m_AVVideoLinesize) );
@@ -210,8 +229,7 @@ CBinkMaterial::~CBinkMaterial()
 	if( m_AVVideoData[0] )
 		av_free(m_AVVideoData[0]);
 
-	if( m_AVFmtCtx )
-		avformat_close_input( &m_AVFmtCtx );
+	CloseMovieInput();
 }
 
 
@@ -256,7 +274,7 @@ void CBinkMaterial::Reset()
 
 	m_RGBData = nullptr;
 
-	m_AVFmtCtx = nullptr;
+	CloseMovieInput();
 	m_AVAudioStream = nullptr;
 	m_AVVideoStream = nullptr;
 
@@ -267,12 +285,6 @@ void CBinkMaterial::Reset()
 	{
 		av_free(m_AVVideoData[0]);
 		m_AVVideoData[0] = nullptr;
-	}
-
-	if( m_AVFmtCtx )
-	{
-		avformat_close_input( &m_AVFmtCtx );
-		m_AVFmtCtx = nullptr;
 	}
 
 	m_LastResult = VideoResult::SUCCESS;
@@ -632,6 +644,9 @@ bool CBinkMaterial::Update( void )
 	/* read frames from the file */
 
 	int ret;
+	// Port: a looping movie seeks back to its start at the end (the fork stopped it there)
+	for ( int nPass = 0; nPass < 2; nPass++ )
+	{
 	while( (ret = av_read_frame(m_AVFmtCtx, m_AVPkt)) >= 0 )
 	{
 		if (m_AVPkt->stream_index == m_AVVideoStreamID)
@@ -648,7 +663,7 @@ bool CBinkMaterial::Update( void )
 			// write the frame data to output file
 			if (m_AVVideoDecCtx->codec->type == AVMEDIA_TYPE_VIDEO)
 			{
-				av_image_copy(m_AVVideoData, m_AVVideoLinesize, (const uint8_t **)(m_AVFrame->data), m_AVFrame->linesize, m_AVPixFormat, m_VideoFrameWidth, m_VideoFrameHeight);
+				av_image_copy(m_AVVideoData, m_AVVideoLinesize, (const uint8_t **)(m_AVFrame->data), m_AVFrame->linesize, (enum AVPixelFormat)m_AVPixFormat, m_VideoFrameWidth, m_VideoFrameHeight);
 			}
 
 			av_frame_unref(m_AVFrame);
@@ -656,6 +671,12 @@ bool CBinkMaterial::Update( void )
 		}
 
 		av_packet_unref(m_AVPkt);
+	}
+	if ( ret >= 0 || !( m_bLoopMovie || BITFLAGS_SET( m_PlaybackFlags, VideoPlaybackFlags::LOOP_VIDEO ) ) )
+		break;
+	if ( av_seek_frame( m_AVFmtCtx, m_AVVideoStreamID, 0, AVSEEK_FLAG_BACKWARD ) < 0 )
+		break;
+	avcodec_flush_buffers( m_AVVideoDecCtx );
 	}
 
 
@@ -821,7 +842,7 @@ void CBinkMaterial::CreateProceduralTexture( const char *pTextureName )
 
 	// initialize the procedural texture as 32-it RGBA, w/o mipmaps
 	m_Texture.InitProceduralTexture( pTextureName, "VideoCacheTextures", nWidth, nHeight, 
-				IMAGE_FORMAT_RGB888, TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT | TEXTUREFLAGS_NOMIP |
+				IMAGE_FORMAT_RGBA8888, TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT | TEXTUREFLAGS_NOMIP |
 				TEXTUREFLAGS_PROCEDURAL | TEXTUREFLAGS_SINGLECOPY | TEXTUREFLAGS_NOLOD );
 
 	// Use this to get the updated frame from the remote connection	
@@ -890,6 +911,47 @@ void CBinkMaterial::DestroyProceduralMaterial()
 
 
 //-----------------------------------------------------------------------------
+// Port: ffmpeg I/O callbacks over an engine file handle
+//-----------------------------------------------------------------------------
+static int MovieRead( void *pOpaque, uint8_t *pBuf, int nSize )
+{
+	int nRead = g_pFullFileSystem->Read( pBuf, nSize, (FileHandle_t)pOpaque );
+	return nRead > 0 ? nRead : AVERROR_EOF;
+}
+
+static int64_t MovieSeek( void *pOpaque, int64_t nOffset, int nWhence )
+{
+	FileHandle_t hFile = (FileHandle_t)pOpaque;
+	if ( nWhence & AVSEEK_SIZE )
+		return g_pFullFileSystem->Size( hFile );
+	FileSystemSeek_t seekType = FILESYSTEM_SEEK_HEAD;
+	switch ( nWhence & ~AVSEEK_FORCE )
+	{
+		case SEEK_CUR: seekType = FILESYSTEM_SEEK_CURRENT; break;
+		case SEEK_END: seekType = FILESYSTEM_SEEK_TAIL; break;
+		default: break;
+	}
+	g_pFullFileSystem->Seek( hFile, (int)nOffset, seekType );
+	return g_pFullFileSystem->Tell( hFile );
+}
+
+void CBinkMaterial::CloseMovieInput()
+{
+	if ( m_AVFmtCtx )
+		avformat_close_input( &m_AVFmtCtx );
+	m_AVFmtCtx = nullptr;
+	if ( m_AVIO )
+	{
+		av_freep( &m_AVIO->buffer );
+		avio_context_free( &m_AVIO );
+	}
+	m_AVIO = nullptr;
+	if ( m_hMovieFile )
+		g_pFullFileSystem->Close( m_hMovieFile );
+	m_hMovieFile = nullptr;
+}
+
+//-----------------------------------------------------------------------------
 // Opens a movie file using quicktime
 //-----------------------------------------------------------------------------
 void CBinkMaterial::OpenMovie( const char *theMovieFileName )
@@ -907,8 +969,20 @@ void CBinkMaterial::OpenMovie( const char *theMovieFileName )
 	SetFileName( theMovieFileName );
 	printf("CBinkMaterial::OpenMovie( \"%s\" )\n", theMovieFileName);
 
-	if (avformat_open_input(&m_AVFmtCtx, theMovieFileName, NULL, NULL) < 0)
+	// Port: ffmpeg reads the movie through the engine's file system, so packed and streamed game files work too
+	m_hMovieFile = g_pFullFileSystem->Open( theMovieFileName, "rb" );
+	unsigned char *pAVIOBuffer = m_hMovieFile ? (unsigned char *)av_malloc( 65536 ) : nullptr;
+	m_AVIO = pAVIOBuffer ? avio_alloc_context( pAVIOBuffer, 65536, 0, (void *)m_hMovieFile, MovieRead, nullptr, MovieSeek ) : nullptr;
+	m_AVFmtCtx = m_AVIO ? avformat_alloc_context() : nullptr;
+	if ( m_AVFmtCtx )
+	{
+		m_AVFmtCtx->pb = m_AVIO;
+		m_AVFmtCtx->flags |= AVFMT_FLAG_CUSTOM_IO;
+	}
+	if (!m_AVFmtCtx || avformat_open_input(&m_AVFmtCtx, theMovieFileName, NULL, NULL) < 0)
  	{
+		if ( !m_AVFmtCtx && pAVIOBuffer && !m_AVIO )
+			av_free( pAVIOBuffer );
 		Warning("Could not open source file %s\n", theMovieFileName);
  		SetResult( VideoResult::FILE_ERROR_OCCURED ) ;
 		Reset();
@@ -932,9 +1006,9 @@ void CBinkMaterial::OpenMovie( const char *theMovieFileName )
 		m_VideoFrameHeight = m_AVVideoDecCtx->height;
 		m_AVPixFormat = m_AVVideoDecCtx->pix_fmt;
 		size_t size = av_image_alloc(m_AVVideoData, m_AVVideoLinesize,
-							m_VideoFrameWidth, m_VideoFrameHeight, m_AVPixFormat, 1);
+							m_VideoFrameWidth, m_VideoFrameHeight, (enum AVPixelFormat)m_AVPixFormat, 1);
 
-		m_RGBData = calloc( m_VideoFrameWidth*m_VideoFrameHeight*3, 1 );
+		m_RGBData = (uint8_t *)calloc( m_VideoFrameWidth*m_VideoFrameHeight*3, 1 );
 
 		printf("m_AVVideoData size = %zu\nm_VideoFrameWidth=%d\nm_VideoFrameHeight=%d\n", size, m_VideoFrameWidth, m_VideoFrameHeight);
 
