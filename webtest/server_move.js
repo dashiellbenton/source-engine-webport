@@ -1143,6 +1143,19 @@ Module.p2move = (function () {
         ? function () { var vc = argAt(0); return makeKeyParser(vc ? rt.cstr(rt.r32(vc + 8)) : ''); }
         : function () { return makeKeyParser(argAt(0) ? rt.cstr(argAt(0)) : ''); };
       if (cls === 'IPhysicsCollision' && r.name === 'VPhysicsKeyParserDestroy') return function () { return keyParsers().destroy(argAt(0)); };
+      // BuildEntityClusterList(edict, PVSInfo_t *): the fork's reads the bounds through the fork's edict, which has no collideable for the
+      // lifted server's entities, so every PVSInfo_t stayed empty and IsInPVS was always false (func_monitor cameras never turned on:
+      // Wheatley's monitors were black). The bounds come from the guest's own collideable here (IServerUnknown GetCollideable 4).
+      if (cls === 'IVEngineServer' && r.name === 'BuildEntityClusterList') return function () {
+        var ed = argAt(0) >>> 0, info = argAt(1) >>> 0, unk = ed ? rt.r32(ed + 12) >>> 0 : 0, coll = unk ? rt.method(unk, 4) >>> 0 : 0;
+        if (!info) return undefined;
+        if (!coll) { rt.w32(info, 0); rt.w32(info + 4, 0); rt.w32(info + 8, 0); return undefined; }
+        if (!traceScratch) traceScratch = rt.malloc(128);
+        rt.method(coll, 15, traceScratch, traceScratch + 12);
+        resolveGlobalSymbol('LiftedServer_ClusterList').sym(traceScratch, traceScratch + 12, info);
+        server.clusterLists = (server.clusterLists || 0) + 1;
+        return undefined;
+      };
       if (cls === 'IVEngineServer' && r.name === 'GetSinglePlayerSharedMemorySpace') return Module.p2spSharedMemory(rt, argAt); // adapters.js
       if (cls === 'IPhysicsCollision' && /^VCollide(Alloc|Free)UserData$/.test(r.name)) return Module.p2vcollideUserData(rt, argAt, r.name === 'VCollideFreeUserData'); // adapters.js
       // GetModelKeyValue(model, CUtlBuffer &): the fork's runs into a native buffer (native 28) and the bytes are appended to the guest's at its
