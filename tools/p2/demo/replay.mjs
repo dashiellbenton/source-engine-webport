@@ -13,8 +13,12 @@ const API = 'http://127.0.0.1:' + (process.env.HEADLESS_PORT || 8799); // HEADLE
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function evaluate(code) { const r = await fetch(API + '/eval', { method: 'POST', body: code }); return JSON.parse(await r.text()); }
 
-const [file, tolArg, padArg] = process.argv.slice(2);
+const [file, tolArg, padArg, leadArg] = process.argv.slice(2);
 const pad = padArg === undefined ? 1 : +padArg; // server ticks to run every recorded command later by (1 lines up best: see HANDOFF)
+// Ticks before the first recorded command when the page's own commands start: the player gets none before that, as on the desktop while
+// its client signed on (the arrival elevators start on the player's first command; the desktop's player sent one a little before the
+// recording's first)
+const lead = leadArg === undefined ? +(process.env.REPLAY_LEAD || 20) : +leadArg;
 if (!file) { console.log('usage: node tools/p2/demo/replay.mjs demo.json [tolerance]'); process.exit(2); }
 const demo = JSON.parse(fs.readFileSync(file, 'utf8')), tol = +tolArg || 8;
 const state = JSON.parse(await evaluate("JSON.stringify({map: Module.p2move.server.map, act: !!Module.p2move.server.activated})"));
@@ -23,7 +27,7 @@ if (!state.act) { console.log(`page is on ${state.map}, not running: start it wi
 // Armed for the demo's map, then the page changes level into it: the replay starts with that map's first commands, as the demo does
 // Each command carries its recorded server tick (tick_count); the page runs it on that tick, `pad` ticks later
 const cmds = demo.cmds.map((c) => ({ tick: c.tickCount, angles: c.angles, move: c.move, buttons: c.buttons, impulse: c.impulse, weapon: c.weapon, subtype: c.subtype, mouse: c.mouse }));
-await evaluate(`(Module.p2replay = { map: ${JSON.stringify(demo.map)}, cmds: ${JSON.stringify(cmds)}, i: 0, log: [], tickShift: ${pad} }, 1)`);
+await evaluate(`(Module.p2replay = { map: ${JSON.stringify(demo.map)}, cmds: ${JSON.stringify(cmds)}, i: 0, log: [], tickShift: ${pad}, lead: ${lead} }, 1)`);
 const run = (c) => evaluate(`(()=>{const f=resolveGlobalSymbol('p2_cmd').sym,p=stringToNewUTF8(${JSON.stringify(c)});f(p);_free(p);return 1})()`);
 // One server tick per frame, as on the desktop at high frame rates: at headless frame rates several ticks ran per frame, the player's
 // commands for them were processed together before the world ticked, and two runs of the same demo split at different moments

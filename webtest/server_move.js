@@ -391,6 +391,7 @@ Module.p2move = (function () {
       // The engine makes the server's string tables before LevelInit; LevelInit writes to them (AddString from 0x4e2b3d)
       // With the engine's tables they were made in the engine's creation window (serverTables); here only the page's own container
       if (!server.engineTables && !tableList.length) { rt.method(server.dll, 12); server.stringTables = tableList.map(function (t) { return t.name; }); }
+      partHandles = server.partition.handles = [null]; partFree = []; partHidden.clear(); // the last map's entities are gone, and their handles with them
       server.levelInit = rt.method(server.dll, 2, rt.strAlloc(server.map), entities, oldLevel, landmark, loadGame ? 1 : 0, background ? 1 : 0) & 0xff;
       server.level = 'done';
     } catch (err) {
@@ -498,8 +499,20 @@ Module.p2move = (function () {
   // IPartitionEnumerator (EnumElement, slot 0: ITERATION_STOP 1 ends it) for every entity whose box overlaps. They were stubs answering
   // nothing, so everything that looks around itself found nobody: the player couldn't grab a cube through a portal (sp_a1_intro4, the
   // use search through the portal pair), and box/sphere searches came up empty. List masks: solid 1, trigger 2, non-static 16 (which
-  // also takes SOLID_NOT entities).
+  // also takes SOLID_NOT entities). Portal 2's pushable list 1024, which every pusher (func_tracktrain, func_door, func_movelinear) asks
+  // for what rides or blocks it, is left unanswered for now: answered, sp_a1_intro6's departure car read as solid all through its inside
+  // for the player standing in it, so it blocked on the player and never left (PORT_STATE: pushers). Unanswered, pushers move through
+  // whatever is in their way, and an elevator rises through a player who sent no command that tick (a stalled tab).
   var partitionCache = { tick: -1, list: [] };
+  // Handles (CreateHandle 0 and 1, DestroyHandle 2) name the entity for HideElement 8 / UnhideElement 9: pushers hide themselves while
+  // they trace what they push (CPhysicsPushedEntities), and a hidden entity is left out of traces and queries. With every handle 0 and
+  // nothing hidden, the elevator's push trace hit the elevator and the player standing on it blocked it.
+  // The game's query callbacks (InstallQueryCallback 10, RemoveQueryCallback 11; IPartitionQueryCallback OnPreQuery 0, OnPostQuery 1)
+  // run around every query, as the engine's partition does: OnPreQuery is where the server brings its moved entities up to date, and
+  // where an entity first gets its handle (CCollisionProperty::UpdatePartition, server.so 0x486190 in build 27xx). Never called, no
+  // entity had a handle, so no pusher could hide itself.
+  var partHandles = [null], partFree = [], partHidden = new Set(), partCallbacks = [];
+  server.partition = { handles: partHandles, hidden: partHidden }; // tests
   function partitionEntities() {
     var tick = (server.ticks || 0) + ':' + nextEdict;
     if (partitionCache.tick === tick) return partitionCache.list;
@@ -517,9 +530,16 @@ Module.p2move = (function () {
   }
   function partitionQuery(mask, it, test) {
     if (!it) return undefined;
+    var qmask = mask | 16; // the server's callback updates only for its own lists; Portal 2's pushable list 1024 isn't one
+    for (var c = 0; c < partCallbacks.length; c++) rt.method(partCallbacks[c], 0, qmask);
+    try { partitionQueryInner(mask, it, test); } finally { for (var c2 = 0; c2 < partCallbacks.length; c2++) rt.method(partCallbacks[c2], 1, qmask); }
+    return undefined;
+  }
+  function partitionQueryInner(mask, it, test) {
     var list = partitionEntities();
     for (var k = 0; k < list.length; k++) {
       var e = list[k];
+      if (partHidden.size && partHidden.has(e.unk)) continue;
       if (!((mask & 16) || ((mask & 1) && e.isSolid) || ((mask & 2) && e.trigger))) continue;
       if (!test(e)) continue;
       if ((rt.method(it, 0, e.unk) | 0) === 1) break;
@@ -530,7 +550,12 @@ Module.p2move = (function () {
     var esp = function () { return regs.esp.value >>> 0; }, a = function (n) { return rt.r32(esp() + 8 + n * 4); };
     var impl = {};
     for (var k = 0; k < 32; k++) impl[k] = function () { return 0; };
-    impl[0] = impl[1] = function () { return 0; }; // handles: kept by the game, never looked up here
+    impl[0] = impl[1] = function () { var h = partFree.length ? partFree.pop() : partHandles.length; if (h >= 0xffff) return 0xffff; partHandles[h] = a(0) >>> 0; server.partHandles = partHandles.length; return h; };
+    impl[2] = function () { var h = a(0) & 0xffff; if (h && h < partHandles.length && partHandles[h] !== null) { partHidden.delete(partHandles[h]); partHandles[h] = null; partFree.push(h); } return 0; };
+    impl[10] = function () { var cb = a(0) >>> 0; if (cb && partCallbacks.indexOf(cb) < 0) partCallbacks.push(cb); return 0; };
+    impl[11] = function () { var k = partCallbacks.indexOf(a(0) >>> 0); if (k >= 0) partCallbacks.splice(k, 1); return 0; };
+    impl[8] = function () { var h = a(0) & 0xffff, u = partHandles[h]; if (u) partHidden.add(u); return h; };
+    impl[9] = function () { var h = a(0) & 0xffff, u = partHandles[h]; if (u) partHidden.delete(u); return 0; };
     impl[12] = function () { var mn = vecAt(a(1)), mx = vecAt(a(2)); return partitionQuery(a(0), a(4), function (e) { for (var q = 0; q < 3; q++) if (e.maxs[q] < mn[q] || e.mins[q] > mx[q]) return false; return true; }); };
     impl[13] = function () { var c = vecAt(a(1)), r = rt.dv.getFloat32(esp() + 8 + 8, true); return partitionQuery(a(0), a(4), function (e) { var d2 = 0; for (var q = 0; q < 3; q++) { var v = c[q] < e.mins[q] ? e.mins[q] - c[q] : c[q] > e.maxs[q] ? c[q] - e.maxs[q] : 0; d2 += v * v; } return d2 <= r * r; }); };
     impl[14] = function () { var ray = a(1); return partitionQuery(a(0), a(3), function (e) { return !!rayBox(ray, e.mins, e.maxs); }); };
@@ -619,6 +644,7 @@ Module.p2move = (function () {
     if (type === TRACE_WORLD_ONLY) return;
     entityBoxes().forEach(function (b) {
       if (b.flags & (FSOLID_NOT_SOLID | FSOLID_TRIGGER)) return;
+      if (partHidden.size && partHidden.has(b.unk)) return;
       if (traceSkip && (rt.method(b.unk, 6) >>> 0) === traceSkip) return;
       var hit = rayBox(ray, b.mins, b.maxs);
       if (!hit || hit.frac >= rt.dv.getFloat32(tr + 44, true)) return;
@@ -668,6 +694,7 @@ Module.p2move = (function () {
       var list = entityBoxes();
       for (var i = 0; i < list.length; i++) {
         if (!triggers && (list[i].flags & FSOLID_TRIGGER)) continue;
+        if (partHidden.size && partHidden.has(list[i].unk)) continue;
         if (!test(list[i])) continue;
         if (globalThis.__traceLog) globalThis.__traceLog.push({ op: 'enum', ent: list[i].unk, solid: list[i].solid, flags: list[i].flags, mins: list[i].mins, maxs: list[i].maxs });
         if (!(rt.method(enumerator, 0, list[i].unk) & 0xff)) return;
@@ -986,13 +1013,16 @@ Module.p2move = (function () {
       // Each recorded command runs on its own server tick (R.cmds[i].tick, the recording's tick_count, shifted by R.tickShift): the
       // desktop server ran ticks with no command from the player (8 of them right after loading in sp_a1_intro5, while the client
       // finished signing on), and one command per tick put the whole replay that many ticks late. Before the first command's tick the
-      // page's own commands pass; on a tick the recording has no command for, the player gets none either (not simulated, as on the
-      // desktop); commands for ticks already gone (the page arrived late) are skipped.
+      // player gets no command either: the arrival elevators start on the player's first command, and with the
+      // page's own commands passing they started about 50 ticks before the desktop's, then the recording's idle ticks at the start left
+      // the player behind in the shaft. R.lead ticks before it the page's own commands pass (the desktop's player started
+      // the ride a little before its first recorded command). On a tick the recording has no command for, the player gets
+      // none either (not simulated, as on the desktop); commands for ticks already gone (the page arrived late) are skipped.
       var nowTick = rt.r32(globals + 0x18) | 0, R = Module.p2replay, replayed = 0, idleTick = false;
       var armed = R && R.i < R.cmds.length && (!R.map || R.map === server.map);
       if (armed && R.cmds[0].tick !== undefined) {
         var shift = R.tickShift | 0;
-        if (R.i === 0 && nowTick < R.cmds[0].tick + shift) armed = false;
+        if (R.i === 0 && nowTick < R.cmds[0].tick + shift) { armed = false; idleTick = nowTick < R.cmds[0].tick + shift - (R.lead | 0); }
         else {
           var from = R.i;
           while (R.i < R.cmds.length - 1 && R.cmds[R.i].tick + shift < nowTick) R.i++;
