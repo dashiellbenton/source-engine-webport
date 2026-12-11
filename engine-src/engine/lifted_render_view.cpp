@@ -15,6 +15,7 @@
 #include "gl_model_private.h"
 #include "mathlib/mathlib.h"
 #include "materialsystem/imaterialsystem.h"
+#include "VGuiMatSurface/IMatSystemSurface.h"
 #include <unordered_map>
 #include "tier0/memdbgon.h"
 
@@ -22,7 +23,7 @@ extern IVRenderView *LiftedRenderView_Fork();
 int LiftedClient_DrawStaticProps(const unsigned short *leaves, int count); // staticpropmgr.cpp
 
 // Portal 2's CViewSetup as client.so has it (260 bytes; the private SDK header lacks the unscaled sizes, read here from CHLClient::
-// GetPlayerView's field copy at 0x937350): x 0, m_nUnscaledX 4, y 8, m_nUnscaledY 12, width 16, m_nUnscaledWidth 20, height 24,
+// GetPlayerView's field copy at 0x937360): x 0, m_nUnscaledX 4, y 8, m_nUnscaledY 12, width 16, m_nUnscaledWidth 20, height 24,
 // m_nUnscaledHeight 28, m_bOrtho 32, ortho left/top/right/bottom 36-48, m_bCustomViewMatrix 52, m_matCustomViewMatrix 56, fov 104,
 // fovViewmodel 108, origin 112, angles 124, zNear 136, zFar 140, zNearViewmodel 144, zFarViewmodel 148, m_flAspectRatio 152, depth of
 // field 156-180, m_nMotionBlurMode 184, shutter 188-236, off-center top/bottom/left/right 240-252, flags byte 256 (off-center 0, subrect 1,
@@ -155,7 +156,7 @@ static void DrawBrushArray(IVRenderView *rv, int count, const GuestBrushInstance
 	rv->SetBlend(blend);
 }
 
-// Portal 2's Frustum_t, read from the client's box test (client.so 0xe3edd0): two groups of four planes, 0xa0 apart, each holding normal
+// Portal 2's Frustum_t, read from the client's box test (client.so 0xe3ea20): two groups of four planes, 0xa0 apart, each holding normal
 // x, y, z at 0, 0x10, 0x20 and distances at 0x30 (four lanes each), then per-axis lane masks at 0x40, 0x50, 0x60 (all ones where that
 // normal component is negative, choosing the box's min there). A box is culled when a plane has n . p < d for its farthest corner p, which
 // is the fork's "fully behind the plane" test. The fork's six planes come from g_Frustum (set by Push3DView); the two spare lanes never cull.
@@ -183,6 +184,7 @@ static void GuestFrustumFromFork(float *f)
 
 // Native 34. a: the guest's arguments after `this` (pointers already unwrapped by the page). Slots are Portal 2's. Float results come
 // back as the double; GetLightAtPoint (27) writes its colorVec to a[-1], the hidden result pointer the page passes there.
+extern IMatSystemSurface *g_pMatSystemSurface;
 static int s_nSkipped;
 double LiftedRenderView(int slot, int *a)
 {
@@ -202,6 +204,20 @@ double LiftedRenderView(int slot, int *a)
 	{
 		memcpy((void *)a[0], s_LastPush51, sizeof(s_LastPush51));
 		return 0;
+	}
+	if (slot == -13)
+	{
+		// IMatSystemSurface::DrawPanelIn3DSpace for the page (Portal 2's MatSystemSurface006 slot 164), the arguments as the guest pushed
+		// them: VPANEL, const VMatrix *panelCenterToWorld, pixel width, pixel height, world width and height as raw floats. The panels are
+		// native vgui panels (the guest's forward to them), so the fork's surface paints them in 3D the way it paints its own. As a soft
+		// slot nothing drew: chamber signs, indicator panels and the other vgui_screen entities were missing in the world.
+		if (!g_pMatSystemSurface || !a[0] || !a[1])
+			return 0;
+		float flWorldWidth, flWorldHeight;
+		memcpy(&flWorldWidth, &a[4], 4);
+		memcpy(&flWorldHeight, &a[5], 4);
+		g_pMatSystemSurface->DrawPanelIn3DSpace((vgui::VPANEL)(unsigned)a[0], *(const VMatrix *)a[1], a[2], a[3], flWorldWidth, flWorldHeight);
+		return 1;
 	}
 	if (slot == -11)
 	{
@@ -316,7 +332,7 @@ double LiftedRenderView(int slot, int *a)
 	case 55: DrawBrushArray(rv, a[1], (const GuestBrushInstance *)a[2], a[3]); return 0;
 	// DrawBrushModel(entity, model, origin, angles, sort) and DrawBrushModelEx(entity, model, origin, angles, mode): the entity is a guest
 	// object, so it is dropped (no proxy data, as for the arrays)
-	// The guest entity's IClientRenderable is at +4 (C_BaseEntity's GetClientRenderable, client.so 0x789ce0); it goes to the materials'
+	// The guest entity's IClientRenderable is at +4 (C_BaseEntity's GetClientRenderable, client.so 0x789cc0); it goes to the materials'
 	// proxies as their proxy data (gl_rsurf.cpp g_pLiftedBrushProxyData), as the engine would pass it
 	case 0:
 		g_pLiftedBrushProxyData = a[0] ? (void *)(a[0] + 4) : NULL;

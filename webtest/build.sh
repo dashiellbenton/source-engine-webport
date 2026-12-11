@@ -4,7 +4,9 @@ set -e
 cd "$(dirname "$0")/../engine-src"
 command -v emcc > /dev/null || source "${EMSDK_ENV:-$HOME/portal-1-staticrecomp/emsdk/emsdk_env.sh}" > /dev/null 2>&1
 O=../webtest/out; mkdir -p $O
-libs=""; for lib in build/install/*.so; do n=$(basename $lib .so); libs="$libs -l${n#lib}"; done
+libs=""; for lib in build/install/*.so; do n=$(basename $lib .so); [ $n = libvideo_bink ] || libs="$libs -l${n#lib}"; done
+# The Bink movie module (ffmpeg) goes last, so adding it moves none of the other libraries' memory or table slots
+[ -f build/install/libvideo_bink.so ] && libs="$libs -lvideo_bink"
 # VScript for the lifted server: open-source Squirrel 3 (recon/squirrel, MIT; SQUIRREL_DIR for another checkout) and bridge/p2sq.cpp, linked into the page as objects so the
 # br_sq_* exports stay. Same flags as the fork's libraries. Squirrel's compiler reports errors with longjmp; it uses no C++ exceptions.
 SQ=${SQUIRREL_DIR:-../recon/squirrel}; SQO=../webtest/out/sq; mkdir -p $SQO

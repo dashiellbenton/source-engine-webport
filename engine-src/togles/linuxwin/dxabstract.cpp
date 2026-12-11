@@ -5786,7 +5786,8 @@ HRESULT IDirect3DDevice9::SetTextureStageState(DWORD Stage,D3DTEXTURESTAGESTATET
 {
 	GL_BATCH_PERF_CALL_TIMER;
 	GL_PUBLIC_ENTRYPOINT_CHECKS( this );
-	DXABSTRACT_BREAK_ON_ERROR();
+	// Port: fixed function texture stage state has no GL path, like SetTransform. Loading a texture matrix sets its transform flags here
+	// (Portal 2's particle renderers load one), and breaking aborted the frame.
 	return S_OK;
 }
 

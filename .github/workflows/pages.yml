@@ -50,6 +50,12 @@ jobs:
           git -C "$RUNNER_TEMP/squirrel" checkout f9267f2f2a9afa1face89d8ea078c686331e30d1
           echo "SQUIRREL_DIR=$RUNNER_TEMP/squirrel" >> "$GITHUB_ENV"
 
+      # A minimal static ffmpeg (Bink decoder only, LGPL) for the movie module, engine-src/video/video_bink (FFMPEG_DIR)
+      - name: ffmpeg
+        run: |
+          echo "FFMPEG_DIR=$RUNNER_TEMP/ffmpeg/install" >> "$GITHUB_ENV"
+          FFMPEG_DIR=$RUNNER_TEMP/ffmpeg/install BUILD_JOBS=4 tools/build_ffmpeg.sh
+
       # The lifter's dependency (iced-x86), copied into the release
       - name: Lifter dependencies
         working-directory: lifter

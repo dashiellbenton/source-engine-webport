@@ -196,6 +196,10 @@ class CBinkMaterial : public IVideoMaterial
 		AVFrame *m_AVFrame;
 		AVPacket *m_AVPkt;
 		AVFormatContext *m_AVFmtCtx;
+		// Port: the movie is read through the engine's file system (this ffmpeg build has no protocols)
+		AVIOContext *m_AVIO;
+		FileHandle_t m_hMovieFile;
+		void CloseMovieInput();
 
 		int m_AVVideoStreamID;
 		int m_AVAudioStreamID;

@@ -12,6 +12,13 @@ OUT=dist/source-web
 rm -rf "$OUT"; mkdir -p "$OUT/lifter/node_modules/iced-x86"
 # the engine page and its modules (webtest/build.sh's output)
 cp webtest/out/hl2_launcher.html webtest/out/hl2_launcher.js webtest/out/hl2_launcher.wasm webtest/out/*.so "$OUT/"
+# libvideo_bink.so holds ffmpeg (LGPL 2.1+): its licence and where its source is (tools/build_ffmpeg.sh builds it)
+if [ -f "$OUT/libvideo_bink.so" ]; then
+  FF=${FFMPEG_DIR:-$HOME/ffmpeg-src/install}; mkdir -p "$OUT/licenses/ffmpeg"; cp "$FF/COPYING.LGPLv2.1" "$OUT/licenses/ffmpeg/"
+  printf '%s\n' 'libvideo_bink.so contains FFmpeg 7.1.1 (https://ffmpeg.org), licensed under the GNU LGPL 2.1 or later (COPYING.LGPLv2.1).' \
+    'Source: https://ffmpeg.org/releases/ffmpeg-7.1.1.tar.xz, built unmodified by tools/build_ffmpeg.sh in this project (Bink decoders and demuxer only).' \
+    'The library is a separate module loaded at run time, so it can be replaced with another build of FFmpeg.' > "$OUT/licenses/ffmpeg/README.txt"
+fi
 cp webtest/out/lifted_shaders.json webtest/out/lifted_shaders_p1.json webtest/out/lifted_client.json webtest/out/warm_portal.json webtest/out/warm_portal2.json "$OUT/"
 # the lifter, loaded by the page at run time (its own sources and iced-x86, MIT)
 cp lifter/lifter.js lifter/discover.js lifter/elf.js lifter/guest_runtime.js "$OUT/lifter/"

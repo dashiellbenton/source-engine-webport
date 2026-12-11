@@ -91,11 +91,11 @@ Module.p2client = (function () {
             report.state = 'init'; report.init = rt.method(obj, 2, rt.factory, gv);
             // ?server: the lifted client's classes become the engine's receive tables (lifted_client_classes.cpp), GetAllClasses 8 and
             // GetStandardRecvProxies 46 from Portal 2's IBaseClientDLL
-            // No Steam in the page: steamapicontext (client.so 0x18ab5bc, pointing at the static CClientSteamContext) is cleared, so code that checks
+            // No Steam in the page: steamapicontext (client.so 0x18aa5bc, pointing at the static CClientSteamContext) is cleared, so code that checks
             // the context skips Steam; its members (SteamUtils at +0xc and the rest) are NULL anyway, and LevelInitPreEntity called through them
-            if (/[?&]server\b/.test(location.search)) rt.w32(base + 0x18ab5bc, 0);
+            if (/[?&]server\b/.test(location.search)) rt.w32(base + 0x18aa5bc, 0);
             // ?server: the engine sets up render targets through the fork client's IClientRenderTargets, never the lifted one, so the lifted
-            // client's InitClientRenderTargets (client.so 0x92edc0: _rt_ targets, then g_pClientShadowMgr's InitRenderTargets, which loads
+            // client's InitClientRenderTargets (client.so 0x92edd0: _rt_ targets, then g_pClientShadowMgr's InitRenderTargets, which loads
             // decals/simpleshadow and the other shadow materials) is called here with its own material system and hardware config
             if (/[?&]server\b/.test(location.search)) {
               var crt = rt.call(lib.exportsByName.CreateInterface, rt.strAlloc('ClientRenderTargets001'), 0) >>> 0, sp0 = regs.esp.value, ft0 = regs.ftop.value;
@@ -108,10 +108,10 @@ Module.p2client = (function () {
               finally { allocation('EndRenderTargetAllocation'); }
             }
             if (/[?&]server\b/.test(location.search)) { recvClient = obj; report.clientClasses = Module.wasmTable.get(natives.useClientClasses)(rt.method(obj, 8) >>> 0, rt.method(obj, 46) >>> 0); }
-            // The client's second video service (client.so global 0x1905c58, used for movies that aren't .bik; nothing in client.so sets it)
+            // The client's second video service (client.so global 0x1904c58, used for movies that aren't .bik; nothing in client.so sets it)
             // stays NULL here, and a video material then called through address 0. A stand-in whose CreateMaterial (slot 13) answers
             // 0xffff, the invalid handle, sends those materials the same way as the soft VBik001 does.
-            if (!rt.r32(base + 0x1905c58)) rt.w32(base + 0x1905c58, rt.iface('VideoStandIn', { 13: function () { return 0xffff; } }));
+            if (!rt.r32(base + 0x1904c58)) rt.w32(base + 0x1904c58, rt.iface('VideoStandIn', { 13: function () { return 0xffff; } }));
             report.state = 'done'; report.ms = Math.round(performance.now() - t0); report.regionUsed = at - REGION;
             // ?clientui: Portal 2's own GameUI (BaseModUI) takes over from the fork's, through CLiftedGameUI in lifted_client.cpp.
             if (/[?&]clientui\b/.test(location.search)) {
@@ -146,8 +146,8 @@ Module.p2client = (function () {
   var espWord = 0, entryWord = 0, zeroWords = '', lastStubName = '', fastStubs = null, activeCell = 0, splitCells = {};
   function stackWatcher(ready) {
     espWord = rt.malloc(4);
-    // Also finds the frame of the hash bucket walk at 0x1124290 (its saved ebp has a return address above it) and follows that bucket's list from pFirstUncommitted (+0x3c) to pFirst (+0x38).
-    var src = 'onmessage=function(e){var d=e.data,dv=new DataView(d.memory.buffer),r=function(a){return dv.getUint32(a,true)>>>0;},h=function(v){return v.toString(16);};postMessage("ready");setInterval(function(){var esp=r(d.espWord),out=[];for(var a=esp-0x2000;a<esp+0x400;a+=4){var v=r(a)-d.base;if(v>=0x400000&&v<d.size)out.push(h(a-esp)+":"+h(v));}var info="";for(var p=esp;p<esp+0x800;p+=4){var eb=r(p);if(eb>esp&&eb<esp+0x4000&&r(eb+4)-d.base>0x400000&&r(eb+4)-d.base<d.size){var bk=r(eb-0x28),hops=[],n=r(bk+0x3c);for(var k=0;k<12&&n;k++){var el=r(n);hops.push(h(n)+">"+h(el)+"#"+h(el?r(el):0));n=r(n+4);}info="ebp="+h(eb)+" ret="+h(r(eb+4)-d.base)+" this="+h(r(eb+0xc))+" bucket="+h(bk)+" first="+h(r(bk+0x38))+" uncommitted="+h(r(bk+0x3c))+" lock="+h(r(bk+0x40))+" chain="+hops.join(",");break;}}var t=d.base+0x1e34380,bad=[];for(var bi=0;bi<2048&&bad.length<4;bi++){var bb=t+0x38+bi*16,f=r(bb),u=r(bb+4),n=u,steps=0,hops=[];while(n&&n!==f&&steps<200){if(hops.length<6)hops.push(h(n)+">"+h(r(n+4)));n=r(n+4);steps++;}if(n!==f)bad.push("b"+bi+" first="+h(f)+" unc="+h(u)+" lock="+h(r(bb+8))+" end="+h(n)+" steps="+steps+" "+hops.join(","));}info+=" table: "+(bad.join(" ; ")||"all buckets ok");var x=new XMLHttpRequest();x.open("POST",d.origin+"/log",false);var fe=r(d.entryWord+4),args=[];for(var q=0;q<5;q++)args.push(h(r(fe+q*4)-(q?0:d.base)));var sp=r(fe+0x5c),str="";for(var q=0;q<60&&dv.getUint8(sp+q);q++)str+=String.fromCharCode(dv.getUint8(sp+q));x.send("stack fn="+h(r(d.entryWord)-d.base)+" findCaller="+h(r(fe+0x50)-d.base)+" table="+h(r(fe+0x58))+" str="+str+" ret,args="+args.join(",")+" esp="+h(esp)+" "+info+" | "+out.slice(-12).join(" "));},15000);};';
+    // Also finds the frame of the hash bucket walk at 0x1123ee0 (its saved ebp has a return address above it) and follows that bucket's list from pFirstUncommitted (+0x3c) to pFirst (+0x38).
+    var src = 'onmessage=function(e){var d=e.data,dv=new DataView(d.memory.buffer),r=function(a){return dv.getUint32(a,true)>>>0;},h=function(v){return v.toString(16);};postMessage("ready");setInterval(function(){var esp=r(d.espWord),out=[];for(var a=esp-0x2000;a<esp+0x400;a+=4){var v=r(a)-d.base;if(v>=0x400000&&v<d.size)out.push(h(a-esp)+":"+h(v));}var info="";for(var p=esp;p<esp+0x800;p+=4){var eb=r(p);if(eb>esp&&eb<esp+0x4000&&r(eb+4)-d.base>0x400000&&r(eb+4)-d.base<d.size){var bk=r(eb-0x28),hops=[],n=r(bk+0x3c);for(var k=0;k<12&&n;k++){var el=r(n);hops.push(h(n)+">"+h(el)+"#"+h(el?r(el):0));n=r(n+4);}info="ebp="+h(eb)+" ret="+h(r(eb+4)-d.base)+" this="+h(r(eb+0xc))+" bucket="+h(bk)+" first="+h(r(bk+0x38))+" uncommitted="+h(r(bk+0x3c))+" lock="+h(r(bk+0x40))+" chain="+hops.join(",");break;}}var t=d.base+0x1e33260,bad=[];for(var bi=0;bi<2048&&bad.length<4;bi++){var bb=t+0x38+bi*16,f=r(bb),u=r(bb+4),n=u,steps=0,hops=[];while(n&&n!==f&&steps<200){if(hops.length<6)hops.push(h(n)+">"+h(r(n+4)));n=r(n+4);steps++;}if(n!==f)bad.push("b"+bi+" first="+h(f)+" unc="+h(u)+" lock="+h(r(bb+8))+" end="+h(n)+" steps="+steps+" "+hops.join(","));}info+=" table: "+(bad.join(" ; ")||"all buckets ok");var x=new XMLHttpRequest();x.open("POST",d.origin+"/log",false);var fe=r(d.entryWord+4),args=[];for(var q=0;q<5;q++)args.push(h(r(fe+q*4)-(q?0:d.base)));var sp=r(fe+0x5c),str="";for(var q=0;q<60&&dv.getUint8(sp+q);q++)str+=String.fromCharCode(dv.getUint8(sp+q));x.send("stack fn="+h(r(d.entryWord)-d.base)+" findCaller="+h(r(fe+0x50)-d.base)+" table="+h(r(fe+0x58))+" str="+str+" ret,args="+args.join(",")+" esp="+h(esp)+" "+info+" | "+out.slice(-12).join(" "));},15000);};';
     var w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
     // The worker can only start while this thread is free, so startup waits for it.
     w.onmessage = function () { w.onmessage = null; ready(); };
@@ -165,10 +165,10 @@ Module.p2client = (function () {
   // IMaterialSystem, from materialsystem.so's own vtable (found through its RTTI): the binary adds a thread check at 15 (left as a 0-stub here),
   // has OverrideConfig before UpdateConfig (19, 20) and GetRecommendedConfigurationInfo before GetCurrentConfigForVideoCard (21, 22), then runs one
   // past the header to the end (GetDisplayAdapterCount 23, adapter queries forwarding to the shader device manager's 8..12; BeginFrame and SwapBuffers
-  // by their profiling names, FindTexture by _rt_FullFrameFB1, FindMaterial from client 0xeba431).
+  // by their profiling names, FindTexture by _rt_FullFrameFB1, FindMaterial from client 0xeba081).
   // IVEngineClient, from engine.so's CEngineClient vtable: the header's order through 89 (IsInGame 25, IsDrawingLoadingImage 27, GetGameDirectory 35,
   // demo player forwards 84 and 85, IsHLTV 89); this build has none of the header's replay calls 90-94, so from 95 on each is 5 lower, through the
-  // split-screen queries (134, 135 read from the loop at client.so 0xd7f89d), the paint calls (183-187, with the header's argument shapes) and the
+  // split-screen queries (134, 135 read from the loop at client.so 0xd7f4ed), the paint calls (183-187, with the header's argument shapes) and the
   // SOS opvar pair at 204 and 205. Slot 206 is an extra that returns 0. A null shift drops header slots the binary doesn't have.
   // IMatRenderContext, from materialsystem.so's CMatRenderContext vtable: one extra slot at 114 (CopyTextureToRenderTargetEx, after
   // CopyRenderTargetToTextureEx; the private SDK lacks it), so from the header's PerspectiveOffCenterX every slot is one higher: the client
@@ -180,6 +180,16 @@ Module.p2client = (function () {
   var SLOT_SHIFT = { IMaterialSystem: [[15, 1], [18, 2], [19, 0], [20, 2], [21, 0], [22, 1]], IVEngineClient: [[90, null], [95, -5]], IMatRenderContext: [[114, 1], [163, null], [164, 0], [165, null], [167, -2]] };
   var IFACES = [['VGUI_Surface031', 'ISurface'], ['VGUI_Panel009', 'IPanel'], ['VGUI_ivgui008', 'IVGui'], ['VGUI_Input005', 'IInput'], ['VGUI_System010', 'ISystem'], ['VGUI_Scheme010', 'IScheme_Manager']];
   var leafInts = { at: 0, size: 0 }, vtables = {}, classOfVtable = null, tables = null, proxyFor = null, rawCall = null, guestPanels = new Set();
+  // Red and blue of n vertices' colour and specular bytes, in place (see the IMesh unlocks in before)
+  function swapVertexColors(desc, n) {
+    if (!desc) return;
+    var u8 = rt.u8;
+    for (var k = 0; k < 2; k++) {
+      var stride = rt.r32(desc + 16 + k * 4) | 0, p = rt.r32(desc + 100 + k * 4) >>> 0;
+      if (stride <= 0 || !p) continue;
+      for (var v = 0, end = p + n * stride; p < end; p += stride) { v = u8[p]; u8[p] = u8[p + 2]; u8[p + 2] = v; }
+    }
+  }
   // Same shape as the shader adapters in lifted.js: a guest object is {vtable, native}. A slot with no wrapper counts in softSlots and answers 0.
   function adapters() {
     tables = Module.p2tables();
@@ -246,6 +256,18 @@ Module.p2client = (function () {
         var stArgs = rt.malloc(48); report.stencilLog = []; // tests: the last states set
         return function () { var sp = at(8); if (report.stencilLog) { report.stencilLog.push([0, 4, 8, 12, 16, 20, 24, 28].map(function (o) { return o ? rt.r32(sp + o) >>> 0 : rt.u8[sp]; }).join(',')); if (report.stencilLog.length > 12) report.stencilLog.shift(); } rt.w32(stArgs, sp); Module.wasmTable.get(natives.renderView)(-11, stArgs); return undefined; };
       }
+      // GetLevelNameShort (Portal 2 only): the map name without "maps/" and ".bsp", from the fork's GetLevelName. Unanswered, the chamber
+      // signs (CVGUI_SP_ProgressSignScreen) never found their map in scripts/vscripts/transitions/sp_lightboard_icons.txt and showed "00"
+      // with no icons.
+      if (cls === 'IVEngineClient' && r.name === 'GetLevelNameShort') {
+        var lnRow = tables.IVEngineClient.filter(function (x) { return x.name === 'GetLevelName' && x.w !== undefined; })[0], shortName = rt.malloc(260), shortFrom = -1;
+        return function () {
+          var full = table.get(natives.wrappers[lnRow.w])(natives.engineClient) >>> 0, s = full ? rt.cstr(full) : '';
+          s = s.replace(/^.*[\/\\]/, '').replace(/\.bsp$/i, '').slice(0, 255);
+          if (s !== shortFrom) { for (var i = 0; i < s.length; i++) rt.u8[shortName + i] = s.charCodeAt(i) & 255; rt.u8[shortName + s.length] = 0; shortFrom = s; }
+          return shortName;
+        };
+      }
       // The engine's BSP tree query as Portal 2's ISpatialQuery (spatialQuery below), instead of the raw native one
       if (cls === 'IVEngineClient' && r.name === 'GetBSPTreeQuery') return function () { return spatialQuery(); };
       // ISurface's Color overloads of DrawSetColor (14) and DrawSetTextColor (24) take the colour as one packed 32-bit value (r, g, b, a
@@ -254,7 +276,7 @@ Module.p2client = (function () {
         var intRow = tables.ISurface.filter(function (x) { return x.name === r.name && x.w !== undefined; })[0];
         return function () { var c = at(8) >>> 0; table.get(natives.wrappers[intRow.w])(rt.r32(at(4) + 4), c & 255, (c >>> 8) & 255, (c >>> 16) & 255, c >>> 24); return undefined; };
       }
-      // GetFrustumList(Frustum_t **list, int max): the leaf system culls each renderable against its area's frustum (client.so 0x9515a8).
+      // GetFrustumList(Frustum_t **list, int max): the leaf system culls each renderable against its area's frustum (client.so 0x9515b8).
       // The fork has one view frustum and no area frustums, so every area gets it, in Portal 2's SIMD layout (lifted_render_view.cpp,
       // render view native slot -8). Unanswered, the list was stack garbage and every entity was culled.
       if (cls === 'IVEngineClient' && r.name === 'GetFrustumList') return function () {
@@ -329,6 +351,11 @@ Module.p2client = (function () {
       if (kvArg && a[kvArg]) { a[kvArg] = kvToNative(a[kvArg] >>> 0, 0); report.materialKVs = (report.materialKVs || 0) + 1; }
       // The fork's IndexDesc_t::m_nIndexSize is one byte where Portal 2 reads four: start the client's MeshDesc_t zeroed so the upper bytes are 0.
       if (cls === 'IMesh' && r.name === 'LockMesh' && a[3]) rt.u8.fill(0, a[3] >>> 0, (a[3] >>> 0) + natives.meshDescSize);
+      // The client writes vertex colours in D3DCOLOR byte order (B, G, R, A); the fork's GL path reads the bytes as R, G, B, A (its own mesh
+      // builder swaps them, OPENGL_SWAP_COLORS). Swap red and blue of what the client wrote before the fork takes the vertices: unswapped,
+      // an orange portal's edge glowed blue and a blue one's red. VertexDesc_t (the fork's, at the start of MeshDesc_t): colour and specular
+      // sizes at 16 and 20, their pointers at 100 and 104.
+      if (cls === 'IMesh' && (r.name === 'UnlockMesh' || r.name === 'Unlock') && a[1] > 0) swapVertexColors(a[r.name === 'UnlockMesh' ? 3 : 2] >>> 0, a[1] | 0);
       // Per-call bookkeeping for debugging (?clientlog): building these strings for every proxied call cost about a tenth of each frame
       if (clientLog) { report.vguiCalls = (report.vguiCalls || 0) + 1; var vn = report.vguiNames = report.vguiNames || {}, vk = cls + '.' + r.name; vn[vk] = (vn[vk] || 0) + 1; if (cls === 'ISurface' && /^Draw(SetText|Unicode|PrintText)/.test(r.name) && (report.textLog = report.textLog || []).length < 60) report.textLog.push(vk + '(' + a.slice(1).map(function (v) { return typeof v === 'number' ? v.toString(16) : v; }).join(',') + ')'); (report.vguiLog = report.vguiLog || []).push(cls + '.' + r.name + '(' + a.slice(1).map(function (v) { return typeof v === 'number' ? v.toString(16) : v; }).join(',') + ') from ' + (rt.r32(regs.esp.value >>> 0) - base).toString(16)); if (report.vguiLog.length > 40) report.vguiLog.shift(); }
       if (kvNative && cls === 'IPanel') return { after: function () { if (r.name === 'RequestInfo') kvCopyBack(kvNative, kvGuest); table.get(natives.kv[2])(kvNative); } };
@@ -343,6 +370,31 @@ Module.p2client = (function () {
     var schemeObj = table.get(natives.wrappers[smRow('GetIScheme').w])(natives.list[5], defScheme);
     if (schemeObj) classOfVtable.set(rt.r32(schemeObj), 'IScheme');
     IFACES.forEach(function (x, k) { var cls = x[1] === 'IScheme_Manager' ? 'ISchemeManager' : x[1]; rt.provide(x[0], proxyFor(cls, natives.list[k])); });
+    // IMatSystemSurface (MatSystemSurface006): the client uses it only for DrawPanelIn3DSpace (slot 164, after ISurface's 151 slots and
+    // IMatSystemSurface's first 13), which C_VGuiScreen calls to draw its panel in the world. Render view native slot -13 makes the call
+    // on the fork's surface. As a soft interface every vgui_screen (chamber signs, indicator panels) drew nothing.
+    var panel3d = rt.malloc(24);
+    rt.provide('MatSystemSurface006', rt.iface('MatSystemSurface006', {
+      // DrawSetTextureMaterial(id, material): the movie screens' material (a proxy from VBik001 slot 12) on a surface texture ID
+      165: function () { var m = rt.arg(2) >>> 0; if (m && rt.r32(m) === vtables.IMaterial) m = rt.r32(m + 4); resolveGlobalSymbol('p2_surface_texture_material').sym(rt.arg(1), m); },
+      164: function () { for (var k = 0; k < 6; k++) rt.w32(panel3d + k * 4, at(8 + k * 4)); Module.wasmTable.get(natives.renderView)(-13, panel3d); return undefined; } }));
+    // IResourceAccessControl (VResourceAccessControl001): IsAccessAllowed(type, name) is slot 12. A new particle effect asks it with type 3
+    // (particle system) and takes the "error" definition when refused, so as a soft interface every particle effect (portal edges, the
+    // portal gun, sparks, dust) ran the error system's empty debug material and drew nothing. Everything is allowed.
+    rt.provide('VResourceAccessControl001', rt.iface('VResourceAccessControl001', { 12: function () { return 1; } }));
+    // VBik001, Portal 2's Bink interface (elevator and in-world movie screens): short handles over the fork's IVideoServices, in
+    // engine/lifted_video.cpp. SetFrame (slot 18; the screens ask for frame 1 when they come into view) is left alone: the movies loop.
+    var bik = function (n) { return resolveGlobalSymbol('p2_bik_' + n).sym; }, bikHandle = function () { return rt.arg(1) & 0xffff; };
+    rt.provide('VBik001', rt.iface('VBik001', {
+      8: function () { return bik('create')(rt.arg(1), rt.arg(2), rt.arg(3), rt.arg(4) & 0xff) & 0xffff; },
+      9: function () { bik('destroy')(bikHandle()); },
+      10: function () { return bik('update')(bikHandle()) & 1; },
+      12: function () { return proxyFor('IMaterial', bik('material')(bikHandle())); },
+      13: function () { bik('texcoords')(bikHandle(), rt.arg(2), rt.arg(3)); },
+      14: function () { bik('framesize')(bikHandle(), rt.arg(2), rt.arg(3)); },
+      16: function () { return bik('framecount')(bikHandle()); },
+      18: function () {}
+    }));
     report.proxy = proxyFor;
     // The material system's slots come from the private SDK, unchecked against the binary except where noted. IMaterial and ITexture results cross as proxies.
     rt.provide('VMaterialSystem080', proxyFor('IMaterialSystem', natives.materials));
@@ -366,9 +418,9 @@ Module.p2client = (function () {
       4: function () { return table.get(natives.uiState)(2); },
     }));
     // IFileSystem's base part at +4 is real: its 17 slots match the install's headers by name. The primary part stays a counted stub, because its slot order isn't verified.
-    // Slot 78 is LoadKeyValues(head, type, file, path), read from the call at client.so 0xa2d801 (the private SDK has it at 79). The real one only adds a preload cache,
-    // so this goes straight to the client's own KeyValues::LoadFromFile at 0xdcc2c0, which reads through the real base part. That address is this install's build.
-    // 72 ReadEx, 85 GetOptimalIOConstraints, 86 AllocOptimalReadBuffer and 87 FreeOptimalReadBuffer: slots read from KeyValues::LoadFromFile at client.so 0xdcc2c0 and 0x846c6d.
+    // Slot 78 is LoadKeyValues(head, type, file, path), read from the call at client.so 0xa2d811 (the private SDK has it at 79). The real one only adds a preload cache,
+    // so this goes straight to the client's own KeyValues::LoadFromFile at 0xdcbf10, which reads through the real base part. That address is this install's build.
+    // 72 ReadEx, 85 GetOptimalIOConstraints, 86 AllocOptimalReadBuffer and 87 FreeOptimalReadBuffer: slots read from KeyValues::LoadFromFile at client.so 0xdcbf10 and 0x846c4d.
     // 85 answers false, so callers use no alignment. Freed buffers aren't reused: this allocator doesn't free.
     var readRow = tables.IBaseFileSystem.filter(function (x) { return x.name === 'Read'; })[0];
     var fs = rt.iface('VFileSystem017', Object.assign(Module.p2fileSystemSlots(rt, regs), {
@@ -388,7 +440,7 @@ Module.p2client = (function () {
         return p;
       },
       87: function () { return 0; },
-      78: function () { var sp = regs.esp.value >>> 0; report.loadKeyValues = (report.loadKeyValues || 0) + 1; return rt.call(base + 0xdcc2c0, rt.r32(sp + 8), rt.r32(sp + 4) + 4, rt.r32(sp + 16), rt.r32(sp + 20), 0) & 0xff; },
+      78: function () { var sp = regs.esp.value >>> 0; report.loadKeyValues = (report.loadKeyValues || 0) + 1; return rt.call(base + 0xdcbf10, rt.r32(sp + 8), rt.r32(sp + 4) + 4, rt.r32(sp + 16), rt.r32(sp + 20), 0) & 0xff; },
     }));
     proxyFor('IBaseFileSystem', natives.fsBase);
     rt.w32(fs + 4, vtables.IBaseFileSystem);
@@ -401,7 +453,7 @@ Module.p2client = (function () {
       129: function () { return 0; },
       130: function () { return 1; },
       // GetSplitScreenPlayer(slot): the local player's entity index for slot 0. Answering 0 left the client without a local player
-      // (client.so 0x9c7513 compares it with the player's index), so its view had no origin or fov.
+      // (client.so 0x9c7523 compares it with the player's index), so its view had no origin or fov.
       131: function () { if (rt.r32((regs.esp.value >>> 0) + 8) !== 0) return -1; var row = tables.IVEngineClient.filter(function (x) { return x.name === 'GetLocalPlayer'; })[0]; return table.get(natives.wrappers[row.w])(natives.engineClient) | 0; },
       132: function () { return 0; },
       133: function () { return rt.r32((regs.esp.value >>> 0) + 8) === 0 ? 1 : 0; },
@@ -409,7 +461,7 @@ Module.p2client = (function () {
       135: function () { return -1; },
     };
     Object.keys(split).forEach(function (k) { rt.w32(engineVt + k * 4, rt.stub('VEngineClient015[' + k + '] split-screen', split[k])); });
-    // GetInputContext (header 196, real 191) and the input stack the client hands its answers to (g_pInputStackSystem at client.so 0x1999c54).
+    // GetInputContext (header 196, real 191) and the input stack the client hands its answers to (g_pInputStackSystem at client.so 0x1998b34).
     // The fork has no input stack, so the engine's two contexts are answered from its own state: the game's is topmost while neither GameUI nor
     // the console is up, GameUI's otherwise. Contexts the client pushes itself sit above both. The client calls SetCursorPosition (14) and
     // IsTopmostEnabledContext (15) from its mouse code; cursor calls change nothing yet.
@@ -439,7 +491,7 @@ Module.p2client = (function () {
     rt.provide('EngineTraceClient004', (function () {
       var arg = function (n) { return rt.r32((regs.esp.value >>> 0) + 8 + n * 4) >>> 0; }, none = function () { return 0; };
       var world = function (op, a, mask, b) { return Module.wasmTable.get(natives.trace)(op, a, mask >>> 0, b) | 0; };
-      var worldEnt = function () { var L = rt.r32(base + 0x18ab594) >>> 0; return L ? rt.r32(L + 4) >>> 0 : 0; };
+      var worldEnt = function () { var L = rt.r32(base + 0x18aa594) >>> 0; return L ? rt.r32(L + 4) >>> 0 : 0; };
       var clear = function (ray, tr) { // no hit: the trace runs its whole length
         rt.u8.fill(0, tr, tr + 84);
         for (var k = 0; k < 3; k++) { var s = rt.dv.getFloat32(ray + k * 4, true) + rt.dv.getFloat32(ray + 32 + k * 4, true); rt.dv.setFloat32(tr + k * 4, s, true); rt.dv.setFloat32(tr + 12 + k * 4, s + rt.dv.getFloat32(ray + 16 + k * 4, true), true); }
@@ -567,9 +619,9 @@ Module.p2client = (function () {
         rt.w32(args + 4, lightState);
       }));
       // The engine's own console variables (snd_soundmixer and others) as mirrors, through the runtime's ICvar fallback: client.so's ConVar
-      // vtable 0x143156c and IConVar part 0x14315dc (from its destructor at 0xdc26f0). FRAME_RENDER_START called through a NULL FindVar.
+      // vtable 0x14314ac and IConVar part 0x143151c (from its destructor at 0xdc2340). FRAME_RENDER_START called through a NULL FindVar.
       // ?nomirror: without them (to isolate a hang)
-      if (!/[?&]nomirror\b/.test(location.search)) rt.cvarFallback = Module.p2cvarMirror(rt, base, 0x143156c, 0x14315dc, function (n, value) { (report.cvarMirrors = report.cvarMirrors || {})[n] = value; });
+      if (!/[?&]nomirror\b/.test(location.search)) rt.cvarFallback = Module.p2cvarMirror(rt, base, 0x14314ac, 0x143151c, function (n, value) { (report.cvarMirrors = report.cvarMirrors || {})[n] = value; });
     }
   }
   // Portal 2's ISpatialQuery (bsptreedata.h, 8 slots; the fork's has 0-4): every query lists leaves through native 36 (op 0 LeafCount, op 1
@@ -776,10 +828,10 @@ Module.p2client = (function () {
     // The stubbed slots the call reached (the client's NULL members come from stubs answering 0), kept per slot
     var diff = function () { var d = {}; Object.keys(soft).forEach(function (k) { if (soft[k] !== before[k]) d[k] = soft[k] - (before[k] || 0); }); (report.levelSoft = report.levelSoft || {})[slot] = d; };
     // Before LevelInitPreEntity: the client's game rules come from the server's GameRulesCreation string table through a change callback
-    // (client.so 0x812520, OnGameRulesCreationStringChanged; newData is the class name), but its string tables are still stand-ins. The
+    // (client.so 0x812500, OnGameRulesCreationStringChanged; newData is the class name), but its string tables are still stand-ins. The
     // callback is called here with the single-player class, as the table would.
     if (slot === 5) {
-      try { var cls = rt.strAlloc('CPortalGameRules'); rt.call(base + 0x812520, 0, 0, 0, cls, cls); report.gameRules = (rt.r32(base + 0x195c430) >>> 0).toString(16); }
+      try { var cls = rt.strAlloc('CPortalGameRules'); rt.call(base + 0x812500, 0, 0, 0, cls, cls); report.gameRules = (rt.r32(base + 0x195b430) >>> 0).toString(16); }
       catch (err) { regs.esp.value = sp; regs.ftop.value = ftop; report.gameRules = String(err && err.message || err).slice(0, 200); }
     }
     try {
@@ -881,10 +933,10 @@ Module.p2client = (function () {
           var now = performance.now(), dt = Math.min(0.5, (now - last) / 1000); last = now;
           var scene = exposure.scene = Math.max(1e-4, sum / 256 / exposure.scale);
           var lo = fl(cv('mat_autoexposure_min'), 0.5), hi = fl(cv('mat_autoexposure_max'), 2), rate = fl(cv('mat_hdr_manual_tonemap_rate'), 1);
-          // The map's env_tonemap_controller, as the client copied it (0x9e1cf0): custom min at 0x1992910 if the byte at 0x1992916 is set,
-          // custom max at 0x199290c if 0x1992915 (times mat_autoexposure_max_multiplier, as the client's own range at 0xd90fd0)
-          if (rt.u8[base + 0x1992916]) { var cmin = rt.dv.getFloat32(base + 0x1992910, true); if (cmin > 0) lo = cmin; }
-          if (rt.u8[base + 0x1992915]) { var cmax = rt.dv.getFloat32(base + 0x199290c, true); if (cmax > 0) hi = cmax * fl(cv('mat_autoexposure_max_multiplier'), 1); }
+          // The map's env_tonemap_controller, as the client copied it (0x9e1d00): custom min at 0x19917f0 if the byte at 0x19917f6 is set,
+          // custom max at 0x19917ec if 0x19917f5 (times mat_autoexposure_max_multiplier, as the client's own range at 0xd90c20)
+          if (rt.u8[base + 0x19917f6]) { var cmin = rt.dv.getFloat32(base + 0x19917f0, true); if (cmin > 0) lo = cmin; }
+          if (rt.u8[base + 0x19917f5]) { var cmax = rt.dv.getFloat32(base + 0x19917ec, true); if (cmax > 0) hi = cmax * fl(cv('mat_autoexposure_max_multiplier'), 1); }
           hi = Math.max(hi, lo);
           var want = Math.min(hi, Math.max(lo, exposure.target / scene));
           exposure.scale += (want - exposure.scale) * Math.min(1, dt * rate * 2);
@@ -913,7 +965,7 @@ Module.p2client = (function () {
     finally { var ms = report.clientMs = report.clientMs || {}; ms[slot] = (ms[slot] || 0) + performance.now() - t; }
   }
   // Portal 2's material proxies, for the engine (CGuestMaterialProxy, engine/materialproxyfactory.cpp). op 0: a proxy by name from
-  // CHLClient::InstantiateMaterialProxy (client.so's CHLClient vtable at 0x1219830, slot 73 = 0x937fe0, which passes the name to the
+  // CHLClient::InstantiateMaterialProxy (client.so's CHLClient vtable at 0x1219830, slot 73 = 0x937ff0, which passes the name to the
   // proxy dictionary; the source-order slot list says 65, but the binary has 8 more slots before it), else a factory the client set, else its
   // CreateInterface (<name>_IMaterialProxy003); 0 if none has one. 1 Init(material, KeyValues): the
   // material as a proxy object, the KeyValues as a guest copy freed after; 2 OnBind(data): data only if it is a guest object (its vtable

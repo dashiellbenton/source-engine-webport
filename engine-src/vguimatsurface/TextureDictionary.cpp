@@ -652,6 +652,16 @@ void CMatSystemTexture::SetMaterial( IMaterial *pMaterial )
 		if ( bFound && tv->IsTexture() )
 		{
 			m_pTexture = tv->GetTextureValue();
+#ifdef __EMSCRIPTEN__
+			// Port: a video material's texture (video_bink names it after the material: VideoBIKMaterial%i from Portal 2's movie
+			// screens, VideoMaterial_*) gets its bits from the decoder's own regenerator. Portal 2's client puts movies on procedural
+			// texture IDs, and the surface's empty regenerator replaced the decoder's: the screens showed nothing.
+			if ( m_pTexture && !V_strnicmp( m_pTexture->GetName(), "Video", 5 ) )
+			{
+				m_pTexture->IncrementReferenceCount();
+				return;
+			}
+#endif
 			if ( m_pTexture )
 			{
 				m_pTexture->IncrementReferenceCount();
