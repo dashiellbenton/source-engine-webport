@@ -383,7 +383,7 @@ Module.p2client = (function () {
     var panel3d = rt.malloc(24);
     rt.provide('MatSystemSurface006', rt.iface('MatSystemSurface006', {
       // DrawSetTextureMaterial(id, material): the movie screens' material (a proxy from VBik001 slot 12) on a surface texture ID
-      165: function () { var m = rt.arg(2) >>> 0; if (m && rt.r32(m) === vtables.IMaterial) m = rt.r32(m + 4); resolveGlobalSymbol('p2_surface_texture_material').sym(rt.arg(1), m); },
+      165: function () { var m0 = rt.arg(2) >>> 0, m = m0; if (m && rt.r32(m) === vtables.IMaterial) m = rt.r32(m + 4); var t = report.surfaceMaterials = report.surfaceMaterials || []; if (t.length < 8) t.push([rt.arg(1), m0.toString(16), m.toString(16), (rt.r32(m0) >>> 0).toString(16), (vtables.IMaterial >>> 0).toString(16)]); resolveGlobalSymbol('p2_surface_texture_material').sym(rt.arg(1), m); }, // tests: report.surfaceMaterials, the first few [id, argument, material, its vtable, the IMaterial proxy vtable]
       164: function () { for (var k = 0; k < 6; k++) rt.w32(panel3d + k * 4, at(8 + k * 4)); Module.wasmTable.get(natives.renderView)(-13, panel3d); return undefined; } }));
     // IResourceAccessControl (VResourceAccessControl001): IsAccessAllowed(type, name) is slot 12. A new particle effect asks it with type 3
     // (particle system) and takes the "error" definition when refused, so as a soft interface every particle effect (portal edges, the
@@ -391,7 +391,7 @@ Module.p2client = (function () {
     rt.provide('VResourceAccessControl001', rt.iface('VResourceAccessControl001', { 12: function () { return 1; } }));
     // VBik001, Portal 2's Bink interface (elevator and in-world movie screens): short handles over the fork's IVideoServices, in
     // engine/lifted_video.cpp. SetFrame (slot 18; the screens ask for frame 1 when they come into view) is left alone: the movies loop.
-    var bik = function (n) { return resolveGlobalSymbol('p2_bik_' + n).sym; }, bikHandle = function () { return rt.arg(1) & 0xffff; };
+    var bik = function (n) { var b = report.bik = report.bik || {}; b[n] = (b[n] || 0) + 1; return resolveGlobalSymbol('p2_bik_' + n).sym; }, bikHandle = function () { return rt.arg(1) & 0xffff; }; // tests: report.bik counts calls per slot
     rt.provide('VBik001', rt.iface('VBik001', {
       8: function () { return bik('create')(rt.arg(1), rt.arg(2), rt.arg(3), rt.arg(4) & 0xff) & 0xffff; },
       9: function () { bik('destroy')(bikHandle()); },

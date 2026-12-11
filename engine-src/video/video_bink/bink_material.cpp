@@ -155,7 +155,8 @@ void CBinkMaterialRGBTextureRegenerator::RegenerateTextureBits( ITexture *pTextu
 
 	BYTE *pSrcData = m_SrcImage;
 
-	// Port: the texture is RGBA8888 (an RGB888 procedural texture stayed black under WebGL), so each pixel gains an opaque alpha
+	// Port: the texture is RGBA8888 (an RGB888 procedural texture stayed black under WebGL), so each pixel gains an opaque alpha. The
+	// frame is BGR (yuv420_rgb24_std writes blue first, for the BGR888 texture this had), so red and blue swap here.
 	if ( pVTFTexture->Format() == IMAGE_FORMAT_RGBA8888 )
 	{
 		for ( int y = 0; y < m_nSourceHeight; y++ )
@@ -164,7 +165,7 @@ void CBinkMaterialRGBTextureRegenerator::RegenerateTextureBits( ITexture *pTextu
 			const BYTE *pSrc = pSrcData;
 			for ( int x = 0; x < m_nSourceWidth; x++, pDst += 4, pSrc += 3 )
 			{
-				pDst[0] = pSrc[0]; pDst[1] = pSrc[1]; pDst[2] = pSrc[2]; pDst[3] = 255;
+				pDst[0] = pSrc[2]; pDst[1] = pSrc[1]; pDst[2] = pSrc[0]; pDst[3] = 255;
 			}
 			pImageData += dstStride;
 			pSrcData += m_nSourceWidth*3;

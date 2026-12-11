@@ -11,9 +11,12 @@
 
 #ifdef __EMSCRIPTEN__
 #include "tier1/utlvector.h"
+#include "tier1/strtools.h"
 #include "tier3/tier3.h"
 #include "video/ivideoservices.h"
 #include "materialsystem/imaterial.h"
+#include "materialsystem/imaterialvar.h"
+#include "materialsystem/itexture.h"
 #include "VGuiMatSurface/IMatSystemSurface.h"
 #include <emscripten.h>
 #include "tier0/memdbgon.h"
@@ -32,10 +35,22 @@ extern "C" EMSCRIPTEN_KEEPALIVE int p2_bik_create( const char *pMaterialName, co
 {
 	if ( !g_pVideo || !pMaterialName || !pFileName )
 		return 0xffff;
-	int nPlayback = VideoPlaybackFlags::NO_AUDIO;
+	// Textures the movie's own size: the elevator screens show parts of one movie through custom UVs, fractions of the frame, and on
+	// a power-of-two texture they sampled its unused border (the material system's error pattern)
+	int nPlayback = VideoPlaybackFlags::NO_AUDIO | VideoPlaybackFlags::TEXTURES_ACTUAL_SIZE;
 	if ( nFlags & P2BIK_LOOP )
 		nPlayback |= VideoPlaybackFlags::LOOP_VIDEO;
-	IVideoMaterial *pMovie = g_pVideo->CreateVideoMaterial( pMaterialName, pFileName, pPathID ? pPathID : "GAME", (VideoPlaybackFlags_t)nPlayback );
+	// The client names the material after the movie (media\\bluescreen.bik_arrival_signs). The material system cuts names at the
+	// extension, so the procedural texture's name and the material's $basetexture stopped matching and the screens drew the error
+	// texture: anything but letters and digits becomes an underscore.
+	char szName[256];
+	V_strncpy( szName, pMaterialName, sizeof( szName ) );
+	for ( char *p = szName; *p; p++ )
+	{
+		if ( !V_isalnum( *p ) )
+			*p = '_';
+	}
+	IVideoMaterial *pMovie = g_pVideo->CreateVideoMaterial( szName, pFileName, pPathID ? pPathID : "GAME", (VideoPlaybackFlags_t)nPlayback );
 	if ( !pMovie )
 	{
 		Warning( "VBik: couldn't open %s\n", pFileName );
@@ -102,5 +117,22 @@ extern "C" EMSCRIPTEN_KEEPALIVE void p2_surface_texture_material( int nTextureId
 {
 	if ( g_pMatSystemSurface )
 		g_pMatSystemSurface->DrawSetTextureMaterial( nTextureId, pMaterial );
+}
+
+// Tests: what a movie's material shows (its name, whether it or its $basetexture is the error one, the texture's name)
+extern "C" EMSCRIPTEN_KEEPALIVE void p2_bik_debug( int h )
+{
+	IVideoMaterial *pMovie = Movie( h );
+	IMaterial *pMat = pMovie ? pMovie->GetMaterial() : NULL;
+	if ( !pMat )
+	{
+		Msg( "p2_bik_debug %d: no material\n", h );
+		return;
+	}
+	bool bFound = false;
+	IMaterialVar *pVar = pMat->FindVar( "$basetexture", &bFound );
+	ITexture *pTex = bFound && pVar->IsTexture() ? pVar->GetTextureValue() : NULL;
+	Msg( "p2_bik_debug %d: material %s error %d shader %s texture %s error %d %dx%d\n", h, pMat->GetName(), pMat->IsErrorMaterial(), pMat->GetShaderName(),
+		pTex ? pTex->GetName() : "-", pTex ? pTex->IsError() : -1, pTex ? pTex->GetActualWidth() : 0, pTex ? pTex->GetActualHeight() : 0 );
 }
 #endif

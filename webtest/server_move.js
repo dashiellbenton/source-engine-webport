@@ -737,7 +737,12 @@ Module.p2move = (function () {
   // the node harness did. Game bindings stay in server.so: a Squirrel call converts arguments to ScriptVariant_t and calls the guest's
   // binding through Module.p2bind. Valve's prelude (printl and friends) is read from the player's own bin/linux32/vscript.so. Squirrel 2.2
   // syntax is rewritten for 3.x (delegate, vargc, vargv). GCC slots from the private SDK's IScriptVM (41, no destructor pair).
-  var SQ_PRELUDE_HEAD = '\nfunction developer() { return 0; }\nclass Vector {\n  x = 0.0; y = 0.0; z = 0.0;\n' +
+  // RandomInt and RandomFloat are vscript.so's own natives (inclusive bounds, as Valve's RandomInt): the elevator video script
+  // (videos/video_splitter.nut StartVideo) stopped at its first RandomInt, so no elevator screen ever came on
+  var SQ_PRELUDE_HEAD = '\nfunction developer() { return 0; }\n' +
+    'function RandomInt(lo, hi) { lo = lo.tointeger(); hi = hi.tointeger(); if (hi <= lo) return lo; return lo + rand() % (hi - lo + 1); }\n' +
+    'function RandomFloat(lo, hi) { return lo.tofloat() + (hi.tofloat() - lo.tofloat()) * rand().tofloat() / RAND_MAX; }\n' +
+    'class Vector {\n  x = 0.0; y = 0.0; z = 0.0;\n' +
     '  constructor(a = 0.0, b = 0.0, c = 0.0) { x = a.tofloat(); y = b.tofloat(); z = c.tofloat(); }\n' +
     '  function Length() { return sqrt(x * x + y * y + z * z); }\n  function LengthSqr() { return x * x + y * y + z * z; }\n' +
     '  function Length2D() { return sqrt(x * x + y * y); }\n  function Length2DSqr() { return x * x + y * y; }\n' +
@@ -763,6 +768,7 @@ Module.p2move = (function () {
     return r;
   }
   function makeScriptVM() {
+    server.sq = sq; // tests: compile, run and call counts, failed scripts, printed lines
     Module.p2print = function (t) { sq.printed++; sq.log.push(t); if (sq.log.length > 60) sq.log.shift(); };
     Module.p2bind = function (pfn, fn, ctx, a, n, ret) { sq.binds++; return rt.call(pfn >>> 0, fn >>> 0, ctx >>> 0, a >>> 0, n, ret >>> 0) & 0xff; };
     if (!sqReady) { var text = sq2to3(sqPrelude()); sq.prelude = Module._br_sq_init(31, nstr(text)) ? 'ok' : 'FAILED'; sqReady = true; }
