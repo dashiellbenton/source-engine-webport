@@ -2,6 +2,98 @@
 // server.so is lifted in a worker while the page stays responsive, then CPortalGameMovement runs on a stand-in player with Portal 2's
 // layout. The fork's player and collision stay native: state is copied in and out around each call. Every other virtual on the stand-in
 // logs once and returns 0. If anything here fails, the fork's own movement carries on.
+// ---- Physics callbacks from the fork's vphysics into a lifted library (server side 0, client side 1) ----
+// vphysics calls IMotionEvent::Simulate, IPhysicsCollisionSolver and IPhysicsCollisionEvent on objects the game hands it. The lifted
+// game's are x86 objects, so handle() swaps the argument for a native stand-in (lifted_server.cpp CLiftedMotionEvent,
+// CLiftedCollisionSolver, CLiftedCollisionEvent), whose calls come back here as the guest's slots, native objects as proxies.
+// stats gets the call counts and the first errors (motionCalls, solverCalls, collisionCalls[slot], *Failures, *Errors). Opt-outs for
+// tests: ?nomotion, ?nosolver, ?nocollisionevents (server), ?noclientphysics (all three on the client).
+Module.p2physicsBridge = function (side, rt, regs, proxyFor, stats) {
+  var query = typeof location !== 'undefined' ? location.search : '';
+  var off = function (name) { return side === 1 ? /[?&]noclientphysics\b/.test(query) : new RegExp('[?&]' + name + '\\b').test(query); };
+  var native = function (name) { return resolveGlobalSymbol((side === 1 ? 'LiftedClient_' : 'LiftedServer_') + name).sym; };
+  var floatBits = new Float32Array(1), floatInt = new Int32Array(floatBits.buffer);
+  var obj = function (p) { return p ? proxyFor('IPhysicsObject', p >>> 0) : 0; };
+  function guarded(kind, fallback, fn) {
+    var sp = regs.esp.value, ftop = regs.ftop.value;
+    try { return fn(); }
+    catch (err) {
+      regs.esp.value = sp; regs.ftop.value = ftop;
+      var n = stats[kind + 'Failures'] = (stats[kind + 'Failures'] || 0) + 1;
+      if (n <= 3) (stats[kind + 'Errors'] = stats[kind + 'Errors'] || []).push(String(err && err.message || err).slice(0, 200));
+      return fallback;
+    }
+  }
+  // IMotionEvent::Simulate (slot 0): CGrabController holding a cube, shadow controllers and the like
+  function motion(guest, controller, object, dt, linear, angular) {
+    stats.motionCalls = (stats.motionCalls || 0) + 1;
+    return guarded('motion', 0, function () { floatBits[0] = dt; return rt.method(guest >>> 0, 0, proxyFor('IPhysicsMotionController', controller), obj(object), floatInt[0], linear, angular) | 0; });
+  }
+  // IPhysicsCollisionSolver slots 0-4: which pairs collide (the game filters debris against debris, doors against their frames and the
+  // like; without it vphysics kept every pair colliding), which penetrations to solve, when to freeze
+  var solverList = 0, solverListSize = 0;
+  function solver(guest, slot, a, b, c, d, e) {
+    stats.solverCalls = (stats.solverCalls || 0) + 1;
+    return guarded('solver', slot === 0 ? 1 : 0, function () {
+      if (slot === 0) return rt.method(guest >>> 0, 0, obj(a), obj(b), c, d) | 0;
+      if (slot === 1) { floatBits[0] = e; return rt.method(guest >>> 0, 1, obj(a), obj(b), c, d, floatInt[0]) | 0; }
+      if (slot === 2) return rt.method(guest >>> 0, 2, obj(a)) & 255;
+      if (slot === 3) return rt.method(guest >>> 0, 3, a) | 0;
+      // ShouldFreezeContacts(list, count): the list as guest proxies
+      if (b > solverListSize) { solverList = rt.malloc(b * 4); solverListSize = b; }
+      for (var k = 0; k < b; k++) rt.w32(solverList + k * 4, obj(rt.r32((a >>> 0) + k * 4)));
+      return rt.method(guest >>> 0, 4, solverList, b) & 255;
+    });
+  }
+  // IPhysicsCollisionEvent slots 0-9 (Portal 2 keeps the header's order: slot 8, ObjectEnterTrigger, calls the trigger entity's
+  // StartTouch; without it an excursion funnel let the player fall through). Events nest (a handler can move objects), so each depth
+  // has its own vcollisionevent_t copy and guest IPhysicsCollisionData, whose slots ask the native one (LiftedServer_CollisionData).
+  var depth = 0, scratch = [];
+  function scratchAt(d) {
+    if (scratch[d]) return scratch[d];
+    var s = { native: 0, event: rt.malloc(32) }, get = function (which) { return function () { resolveGlobalSymbol('LiftedServer_CollisionData').sym(s.native, which, rt.arg(1)); }; };
+    s.data = rt.iface('IPhysicsCollisionData', { 0: get(0), 1: get(1), 2: get(2) });
+    return (scratch[d] = s);
+  }
+  function collision(guest, slot, a, b, c, d, e) {
+    var s = scratchAt(depth), data = function (p) { s.native = p >>> 0; return p ? s.data : 0; };
+    stats.collisionCalls = stats.collisionCalls || [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]; stats.collisionCalls[slot]++;
+    if (slot === 5 || slot === 6) return 0; // fluids: Portal 2 has none (goo is a trigger)
+    depth++;
+    try {
+      return guarded('collision', 0, function () {
+        if (slot <= 1) {
+          // vcollisionevent_t: pObjects[2], surfaceProps[2], isCollision, isShadowCollision, deltaCollisionTime, collisionSpeed, pInternalData
+          var ev = s.event; a >>>= 0;
+          rt.w32(ev, obj(rt.r32(a))); rt.w32(ev + 4, obj(rt.r32(a + 4)));
+          rt.u8.copyWithin(ev + 8, a + 8, a + 28);
+          rt.w32(ev + 28, data(rt.r32(a + 28)));
+          rt.method(guest >>> 0, slot, ev);
+        } else if (slot === 2) { floatBits[0] = e; rt.method(guest >>> 0, 2, obj(a), floatInt[0], b, c, data(d)); }
+        else if (slot === 3 || slot === 4) rt.method(guest >>> 0, slot, obj(a), obj(b), data(c));
+        else if (slot === 7) rt.method(guest >>> 0, 7);
+        else rt.method(guest >>> 0, slot, obj(a), obj(b));
+        return 0;
+      });
+    } finally { depth--; }
+  }
+  // Called before each proxied call the lifted library makes: swaps a guest handler for its native stand-in
+  function handle(cls, r, a) {
+    if (!a[1]) return;
+    if ((cls === 'IPhysicsEnvironment' && r.name === 'CreateMotionController') || (cls === 'IPhysicsMotionController' && r.name === 'SetEventHandler')) {
+      if (off('nomotion')) return;
+      try { (stats.motionHandlers = stats.motionHandlers || []).push(r.name + ' ' + rt.cstr(rt.r32(rt.r32(rt.r32(a[1] >>> 0) - 4) + 4))); } catch (e) {} // tests
+      a[1] = native('MotionEvent')(a[1] >>> 0) >>> 0;
+    } else if (cls === 'IPhysicsEnvironment' && r.name === 'SetCollisionSolver') {
+      if (!off('nosolver')) a[1] = native('CollisionSolver')(a[1] >>> 0) >>> 0;
+    } else if (cls === 'IPhysicsEnvironment' && r.name === 'SetCollisionEventHandler') {
+      if (!off('nocollisionevents')) a[1] = native('CollisionEvent')(a[1] >>> 0) >>> 0;
+    }
+  }
+  var bridge = { handle: handle, motion: motion, solver: solver, collision: collision, enabled: function (name) { return !off(name); } };
+  (Module.p2phys = Module.p2phys || [])[side] = bridge;
+  return bridge;
+};
 Module.p2move = (function () {
   var faked = {}, swept = {}, named = {}, STUB_BASE = 0x7f800000, STUB_STEP = 16, ready = false, failed = false, rt, e = {}, regs, mover = 0, globals = 0, nativeTrace = 0, players = {}, logged = {}, world = 0, other = 0, table, nativeContents;
   var L_PLAYER = { origin: 0x1d4, vel: 0x174, ground: 0x160, health: 0x218, movetype: 0xe2, flags: 0xd4, maxspeed: 0xe90, water: 0x15b, viewoffset: 0 };
@@ -714,7 +806,9 @@ Module.p2move = (function () {
     return rt.iface('VScriptManager009', { 0: function () { return 1; }, 2: function () { return 0; }, 3: function () { return 1; },
       8: function () { if (!vm) vm = makeScriptVM(); return vm; }, 9: function () { return undefined; } });
   }
-  var CALLBACK_SLOTS = /^(SetCollisionEventHandler|SetObjectEventHandler|SetConstraintEventHandler|SetDebugOverlay|TraceRay|SweepCollideable)$/;
+  // SetCollisionEventHandler has a native stand-in (Module.p2physicsBridge) unless the page asks for the old dropped handler (?nocollisionevents)
+  var NO_COLLISION_EVENTS = typeof location !== 'undefined' && /[?&]nocollisionevents\b/.test(location.search);
+  var CALLBACK_SLOTS = NO_COLLISION_EVENTS ? /^(SetCollisionEventHandler|SetObjectEventHandler|SetConstraintEventHandler|SetDebugOverlay|TraceRay|SweepCollideable)$/ : /^(SetObjectEventHandler|SetConstraintEventHandler|SetDebugOverlay|TraceRay|SweepCollideable)$/;
   // A lifted wasm-function[k] in a stack trace, as a server.so offset: the lookup table holds k - 5 at each function's start (as fnAt in client_lift.js)
   function serverFnAt(k) { var L = serverLookup; if (!L) return '?'; for (var i = 0; i < L.size; i++) if (rt.r32(L.at + i * 4) === k - 5) return (L.lo + i - L.base).toString(16); return '?'; }
   // The default of 10 frames ends inside the protobuf code; the game code that started it is further out
@@ -788,42 +882,9 @@ Module.p2move = (function () {
       return out;
     });
   }
-  // IMotionEvent handlers (CGrabController and the like) cross as native CLiftedMotionEvents (lifted_server.cpp), which call back
-  // here each simulation step: the guest's Simulate is its slot 0, given proxies for the native controller and object
-  function motionHandler(cls, r, a) {
-    if (!((cls === 'IPhysicsEnvironment' && r.name === 'CreateMotionController') || (cls === 'IPhysicsMotionController' && r.name === 'SetEventHandler'))) return;
-    if (/[?&]nomotion\b/.test(location.search)) return; // tests: the old dropped handlers
-    if (a[1]) { try { (server.motionHandlers = server.motionHandlers || []).push(r.name + ' ' + rt.cstr(rt.r32(rt.r32(rt.r32(a[1] >>> 0) - 4) + 4))); } catch (e) {} } // tests
-    if (a[1]) a[1] = resolveGlobalSymbol('LiftedServer_MotionEvent').sym(a[1] >>> 0) >>> 0;
-  }
-  // The collision solver the same way (lifted_server.cpp CLiftedCollisionSolver): SetCollisionSolver's argument becomes the native
-  // solver, whose calls come back here as the guest's slots with IPhysicsObject proxies
-  function solverHandler(cls, r, a) {
-    if (cls !== 'IPhysicsEnvironment' || r.name !== 'SetCollisionSolver' || !a[1] || /[?&]nosolver\b/.test(location.search)) return;
-    a[1] = resolveGlobalSymbol('LiftedServer_CollisionSolver').sym(a[1] >>> 0) >>> 0;
-  }
-  var solverList = 0, solverListSize = 0;
-  function solverCall(guest, slot, a, b, c, d, e) {
-    var sp = regs.esp.value, ftop = regs.ftop.value, obj = function (p) { return p ? server.adapters.proxyFor('IPhysicsObject', p >>> 0) : 0; };
-    server.solverCalls = (server.solverCalls || 0) + 1;
-    try {
-      if (slot === 0) return rt.method(guest >>> 0, 0, obj(a), obj(b), c, d) | 0;
-      if (slot === 1) { floatBits[0] = e; return rt.method(guest >>> 0, 1, obj(a), obj(b), c, d, floatInt[0]) | 0; }
-      if (slot === 2) return rt.method(guest >>> 0, 2, obj(a)) & 255;
-      if (slot === 3) return rt.method(guest >>> 0, 3, a) | 0;
-      // ShouldFreezeContacts(list, count): the list as guest proxies
-      if (b > solverListSize) { solverList = rt.malloc(b * 4); solverListSize = b; }
-      for (var k = 0; k < b; k++) rt.w32(solverList + k * 4, obj(rt.r32((a >>> 0) + k * 4)));
-      return rt.method(guest >>> 0, 4, solverList, b) & 255;
-    } catch (err) { regs.esp.value = sp; regs.ftop.value = ftop; server.solverFailures = (server.solverFailures || 0) + 1; if (server.solverFailures <= 3) (server.solverErrors = server.solverErrors || []).push(slot + ': ' + String(err && err.message || err).slice(0, 200)); return slot === 0 ? 1 : 0; }
-  }
-  var floatBits = new Float32Array(1), floatInt = new Int32Array(floatBits.buffer);
-  function motionSimulate(guest, controller, object, dt, linear, angular) {
-    var sp = regs.esp.value, ftop = regs.ftop.value;
-    floatBits[0] = dt;
-    server.motionCalls = (server.motionCalls || 0) + 1;
-    try { return rt.method(guest >>> 0, 0, server.adapters.proxyFor('IPhysicsMotionController', controller), server.adapters.proxyFor('IPhysicsObject', object), floatInt[0], linear, angular) | 0; }
-    catch (err) { regs.esp.value = sp; regs.ftop.value = ftop; server.motionFailures = (server.motionFailures || 0) + 1; if (server.motionFailures <= 3) (server.motionErrors = server.motionErrors || []).push(String(err && err.message || err).slice(0, 200)); return 0; }
+  // Physics callbacks (motion controllers, the collision solver, collision events) go through the shared bridge below, side 0
+  var physics = null;
+  function physicsBridge() { return physics || (physics = Module.p2physicsBridge(0, rt, regs, function (c, p) { return server.adapters.proxyFor(c, p); }, server, ''));
   }
   function serverMethod(obj, slot) {
     if (!rt) return 0; // never started (?game=portal runs the fork's own game)
@@ -1121,10 +1182,10 @@ Module.p2move = (function () {
       }
       // Native vphysics would call these guest objects through their x86 vtables. Until reverse proxies exist the calls are dropped and
       // counted: no collision, object or constraint events, no debug overlay, and no filtered physics traces. Motion controllers and the
-      // collision solver have one (motionHandler).
+      // collision solver have one (Module.p2physicsBridge).
       if ((/^IPhysics(Environment)?$/.test(cls) && CALLBACK_SLOTS.test(r.name)) || (cls === 'IMDLCache' && r.name === 'SetCacheNotify')) return function () { var k = cls + '.' + r.name + ' (callback dropped)'; globalThis.softSlots[k] = (globalThis.softSlots[k] || 0) + 1; return 0; };
     };
-    var ad = server.adapters = Module.p2adapters(rt, regs, natives, tables, { shift: Module.p2client.slotShift, special: special, before: function (cls, r, a) { if (cls === 'IGameEventManager2' && /Listener$/.test(r.name) && a[1]) a[1] = resolveGlobalSymbol('LiftedEventListener').sym(1, a[1]) >>> 0; nanTransforms(cls, r, a); motionHandler(cls, r, a); solverHandler(cls, r, a); return gameEventHook(cls, r, a) || forkEdicts(cls, r, a) || physicsLists(cls, r, a); }, rawClass: 'IMaterialVar', onFile: function (t) { (server.files = server.files || []).push(t); if (server.files.length > 60) server.files.shift(); server.fileCount = (server.fileCount || 0) + 1; } });
+    var ad = server.adapters = Module.p2adapters(rt, regs, natives, tables, { shift: Module.p2client.slotShift, special: special, before: function (cls, r, a) { if (cls === 'IGameEventManager2' && /Listener$/.test(r.name) && a[1]) a[1] = resolveGlobalSymbol('LiftedEventListener').sym(1, a[1]) >>> 0; nanTransforms(cls, r, a); physicsBridge().handle(cls, r, a); return gameEventHook(cls, r, a) || forkEdicts(cls, r, a) || physicsLists(cls, r, a); }, rawClass: 'IMaterialVar', onFile: function (t) { (server.files = server.files || []).push(t); if (server.files.length > 60) server.files.shift(); server.fileCount = (server.fileCount || 0) + 1; } });
     var readRow = tables.IBaseFileSystem.filter(function (x) { return x.name === 'Read'; })[0];
     var fs = rt.iface('VFileSystem017', Object.assign(Module.p2fileSystemSlots(rt, regs), {
       2: function () { return rt.cstr(rt.arg(1)) === 'VFileSystem017' ? rt.arg(0) : 0; },
@@ -1268,7 +1329,7 @@ Module.p2move = (function () {
   }
   return {
     eventCall: eventCall,
-    server: server, serverLevel: serverLevel, serverShutdown: serverShutdown, serverActivate: serverActivate, serverFrame: serverFrame, serverClients: serverClients, serverProxy: serverProxy, serverMethod: serverMethod, userMessageInfo: userMessageInfo, motionSimulate: motionSimulate, solverCall: solverCall, serverTables: serverTables,
+    server: server, serverLevel: serverLevel, serverShutdown: serverShutdown, serverActivate: serverActivate, serverFrame: serverFrame, serverClients: serverClients, serverProxy: serverProxy, serverMethod: serverMethod, userMessageInfo: userMessageInfo,  serverTables: serverTables,
     get rt() { return rt; }, get lo() { return lo; },
     boot: { req: bootReq, workerSrc: src, fetchBytes: fetchBytes },
     // Runs in preRun: the engine waits on the dependency, the page doesn't.
