@@ -25,8 +25,9 @@ async function evaluate(code, timeout = 20000) {
 const get = async (p) => { try { return await (await fetch(API + p)).text(); } catch (err) { return ''; } };
 const cmd = (c) => evaluate(`(()=>{const f=resolveGlobalSymbol('p2_cmd').sym,p=stringToNewUTF8(${JSON.stringify(c)});f(p);_free(p);return 1})()`);
 const state = () => evaluate("JSON.stringify({map: Module.p2move.server.map, act: !!Module.p2move.server.activated, lvl: Module.p2move.server.level, err: (Module.p2move.server.levelError||'').slice(0,300)})").then((s) => { try { return JSON.parse(s); } catch (e) { return { error: String(s) }; } });
-// The player's origin on the server (CBaseEntity m_vecAbsOrigin at 0x1d4 of the player in edict 1)
-const playerPos = () => evaluate("(()=>{const m=Module.p2move,rt=m.rt,g=rt.r32(m.lo+0x129801c),ed=rt.r32(g+0x58),p=rt.r32(ed+16+12); if(!p) return null; return [0,4,8].map(o=>+rt.dv.getFloat32(p+0x1d4+o,true).toFixed(1));})()");
+// The player's origin on the server, through the page helpers (tools/p2/test/run.mjs's __t, installed by tools/p2/drive/start.sh). A fixed
+// address of the old build's player list read here before, so after the move to the Dec 9 build every check saw the spawn point.
+const playerPos = () => evaluate("(()=>{try{return __t.sorigin().map(v=>+v.toFixed(1));}catch(e){return null;}})()").then((s) => { try { return JSON.parse(s); } catch (e) { return s; } });
 const pageErrors = async () => { try { return JSON.parse(await get('/console?n=4000')).filter((l) => l.startsWith('pageerror') || l.includes('Aborted(')); } catch (e) { return []; } };
 
 // The BSP's entities and brush model bounds
@@ -52,7 +53,9 @@ const worldBox = (bsp, e) => {
 };
 const center = (bsp, e) => { const b = worldBox(bsp, e); return [0, 1, 2].map((k) => (b.mins[k] + b.maxs[k]) / 2); };
 function exitTriggers(bsp) {
-  const approach = bsp.ents.find((e) => e.classname === 'trigger_once' && /source_elevator_door_open_trigger$/.test(e.targetname || ''));
+  // the departure elevator's: maps with both elevators have an arrival_elevator-... one too, and it came first in sp_a1_intro6
+  const doors = bsp.ents.filter((e) => e.classname === 'trigger_once' && /source_elevator_door_open_trigger$/.test(e.targetname || ''));
+  const approach = doors.find((e) => !/^arrival_elevator/.test(e.targetname)) || (doors.length === 1 ? doors[0] : null);
   // the departure elevator's floor; maps without one (sp_a1_intro7, sp_a1_wakeup) end in a trigger that starts the transition relay or
   // calls the transition script itself
   const floor = bsp.ents.find((e) => e.classname === 'trigger_once' && e.outputs.some((o) => /^OnTrigger \S*departure_elevator-close/.test(o)))
@@ -60,7 +63,9 @@ function exitTriggers(bsp) {
     || bsp.ents.find((e) => e.classname === 'trigger_once' && e.targetname === 'transition_trigger')
     // sp_a2_bts3, bts4: an unnamed trigger at the end of the map runs the transition script
     || bsp.ents.find((e) => /^trigger_(once|multiple)$/.test(e.classname) && e.outputs.some((o) => /^On(StartTouch|Trigger) @transition_script\x1bRunScriptCode\x1bTransitionFromMap\(\)/.test(o)));
-  return { approach: approach && center(bsp, approach), floor: floor && { at: center(bsp, floor), box: worldBox(bsp, floor) } };
+  // the approach trigger's bottom: at its center height the player was stuck in the air (sp_a1_intro6's is 100 units tall)
+  const low = (b) => [(b.mins[0] + b.maxs[0]) / 2, (b.mins[1] + b.maxs[1]) / 2, b.mins[2] + 4];
+  return { approach: approach && low(worldBox(bsp, approach)), floor: floor && { at: center(bsp, floor), box: worldBox(bsp, floor) } };
 }
 async function moveTo(p, pitch = 0, yaw = 0) {
   await cmd(`setpos ${p[0]} ${p[1]} ${p[2]}`); await sleep(400); await cmd(`lifted_setang ${pitch} ${yaw} 0`); await sleep(600);
@@ -93,13 +98,27 @@ async function verify(map, next, first) {
   const ex = exitTriggers(readBsp(map));
   if (!ex.floor) { ok('exit', false, 'no departure elevator floor trigger found in the map'); return r; }
   if (ex.approach) { await moveTo(ex.approach); await sleep(4000); }
-  // just under the trigger's top: the player drops onto the elevator floor inside it. Lower, the player can end up inside the floor
-  // clip or the car itself (sp_a2_laser_stairs: "setpos into world", and the car, blocked by the player, never left)
+  // Walk in from the approach (real key input), as a player does. Dropped in with setpos at the floor trigger's map position, the player
+  // ended up inside the car's roof: the car leaves its map position before the door opens (sp_a1_intro6's goes 40 units down), and once
+  // pushers see the player (partition list 1024) the car is blocked by a player inside it and never leaves. Maps without an approach
+  // trigger, or where the walk doesn't get there, still drop the player just under the trigger's top.
   const stand = [ex.floor.at[0], ex.floor.at[1], ex.floor.box.maxs[2] - 2];
-  await moveTo(stand); r.shots.push(await shot(dir, '4_elevator'));
+  let walked = false;
+  if (ex.approach) {
+    for (let k = 0; k < 40 && !walked; k++) {
+      const p = await playerPos(); if (!p) break;
+      const dx = stand[0] - p[0], dy = stand[1] - p[1]; if (process.env.VERIFY_DEBUG) console.error("walk", k, JSON.stringify(p), stand.map(Math.round));
+      if (Math.hypot(dx, dy) < 12) { walked = true; break; }
+      await cmd(`lifted_setang 0 ${(Math.atan2(dy, dx) * 180 / Math.PI).toFixed(1)} 0`);
+      await get('/key?down=w'); await sleep(250); await get('/key?up=w');
+    }
+    await sleep(500);
+  }
+  if (!walked) await moveTo(stand);
+  r.shots.push(await shot(dir, '4_elevator'));
   let arrived = false;
   for (let k = 0; k < 45; k++) { await sleep(2000); s = await state(); if (s.map === next) { arrived = true; break; } if (k === 10) r.shots.push(await shot(dir, '5_elevator_ride')); }
-  ok('exit', arrived, arrived ? `changed to ${next}` : `still on ${s.map} after 90 s (elevator at ${stand.map((x) => x.toFixed(0)).join(' ')})`);
+  ok('exit', arrived, (walked ? 'walked in; ' : 'placed; ') + (arrived ? `changed to ${next}` : `still on ${s.map} after 90 s (elevator at ${stand.map((x) => x.toFixed(0)).join(' ')})`));
   return r;
 }
 
