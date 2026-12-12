@@ -132,7 +132,10 @@ Object.assign(LIBC, {
   _Z6DevMsgPKcz: () => { if (globalThis.__devMsg) console.log('  [DevMsg]', format(cstr(arg(0)), e.g_esp.value + 4 + 4).trimEnd()); return 0; }, // tests: globalThis.__devMsg prints them
   _Z10DevWarningPKcz: logNoop, _Z6ConMsgPKcz: () => { if (globalThis.__devMsg) console.log('  [ConMsg]', format(cstr(arg(0)), e.g_esp.value + 4 + 4).trimEnd()); return 0; }, _Z11ConColorMsgRK5ColorPKcz: () => { if (globalThis.__devMsg) console.log('  [ConMsg]', format(cstr(arg(1)), e.g_esp.value + 4 + 8).trimEnd()); return 0; }, // tests: globalThis.__devMsg prints them
   LoggingSystem_AddTagToCurrentChannel: noop, LoggingSystem_IsChannelEnabled: noop, LoggingSystem_Log: noop, LoggingSystem_LogAssert: noop, _Z17LoggingSystem_Logi17LoggingSeverity_t5ColorPKcz: noop,
-  Plat_FloatTime: () => { retF(Date.now() / 1000); }, Plat_MSTime: () => Date.now() & 0x7fffffff, time: () => (Date.now() / 1000) | 0,
+  // Seconds since start, as tier0's own (a monotonic clock from its first call). Wall-clock seconds (about 1.8e9) lose all precision
+  // in the floats the game keeps them in: CGameMovement::CheckStuck stores the time of its last unstick try as a float, and at 1.8e9 a
+  // float steps by 128 s, so a player stuck in the floor (sp_a4_finale3's arrival teleport) was nudged once every two minutes.
+  Plat_FloatTime: () => { retF(performance.now() / 1000); }, Plat_MSTime: () => Date.now() & 0x7fffffff, time: () => (Date.now() / 1000) | 0,
   SteamAPI_RegisterCallback: noop, SteamAPI_UnregisterCallback: noop, SteamAPI_RegisterCallResult: noop, SteamAPI_UnregisterCallResult: noop, SteamInternal_ContextInit: () => { if (!steamContext) { steamContext = malloc(512); u8.fill(0, steamContext, steamContext + 512); } return steamContext; }, // every interface null: no Steam, SteamInternal_CreateInterface: noop, SteamInternal_FindOrCreateUserInterface: noop, SteamAPI_GetHSteamPipe: noop, SteamAPI_GetHSteamUser: noop, SteamAPI_InitSafe: noop, SteamAPI_SetTryCatchCallbacks: noop,
   KeyValuesSystem: () => { // public header order; arg(0) is this
     if (!kvs) {
