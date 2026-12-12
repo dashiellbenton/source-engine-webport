@@ -934,6 +934,7 @@ void CMatRenderContextBase::TurnOnToneMapping(void)
 #ifdef __EMSCRIPTEN__
 	// Port: auto exposure has no working histogram here and sits at its 0.5 floor. This scale was measured against a real Portal 2
 	// screenshot of sp_a1_intro1's first room, so other rooms won't adapt. The view resets to 1 after the scene, so the UI isn't affected.
+	// Only for HDR, which the browser build no longer runs: the LDR build's exposure is p2_set_exposure's pass (DrawScreenSpaceRectangle).
 	if ( HardwareConfig()->GetHDRType() != HDR_TYPE_NONE )
 	{
 		m_CurToneMapScale = 4.0f;
@@ -2123,6 +2124,58 @@ void CMatRenderContext::DrawScreenSpaceQuad( IMaterial* pMaterial )
 	PopMatrix();
 }
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+// Port: auto exposure for the LDR browser build. Portal 2 is lit for HDR: its maps ship only HDR lightmaps and each area's
+// env_tonemap_controller lets the exposure rise in dark places (to 3 in sp_a4_finale1's arrival corridor). The port runs LDR
+// (engine/matsys_interface.cpp), where the tone map scale reaches no shader, so dark areas stayed nearly black. The page measures each
+// frame, computes the exposure with the game's rule, and hands the brightening it calls for to p2_set_exposure (webtest/client_lift.js,
+// startExposure). It is applied right after the client's dev/engine_post pass, so after the view models and before the HUD. Exposure is
+// linear and the frame holds gamma-encoded values, so multiplying the frame by exposure ^ (1 / 2.2) is the same scaling.
+static float s_flPortExposureGain = 1.0f;
+
+extern "C" EMSCRIPTEN_KEEPALIVE void p2_set_exposure( float flGain )
+{
+	if ( IsFinite( flGain ) )
+		s_flPortExposureGain = clamp( flGain, 1.0f, 2.0f ); // 2: what one dst-colour blend can add
+}
+
+// dst * (1 + k) over the current viewport, colour only, with a program of its own; every GL state touched is put back, so togl's
+// cached state stays right
+EM_JS(void, p2_exposure_pass, (float k), {
+	try { // a throw here would unwind the client's frame
+	var gl = GLctx; if ( !gl ) return;
+	var P = Module.p2exposurePass;
+	if ( !P )
+	{
+		var sh = function ( type, src ) { var o = gl.createShader( type ); gl.shaderSource( o, src ); gl.compileShader( o ); return o; };
+		var prog = gl.createProgram();
+		gl.attachShader( prog, sh( gl.VERTEX_SHADER, '#version 300 es\nvoid main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));gl_Position=vec4(p*2.0-1.0,0.0,1.0);}' ) );
+		gl.attachShader( prog, sh( gl.FRAGMENT_SHADER, '#version 300 es\nprecision mediump float;uniform float k;out vec4 o;void main(){o=vec4(k,k,k,0.0);}' ) );
+		gl.linkProgram( prog );
+		if ( !gl.getProgramParameter( prog, gl.LINK_STATUS ) ) { Module.p2exposurePass = { failed: gl.getProgramInfoLog( prog ) }; return; }
+		P = Module.p2exposurePass = { prog: prog, k: gl.getUniformLocation( prog, 'k' ), vao: gl.createVertexArray(), passes: 0 };
+	}
+	if ( P.failed ) return;
+	var prog = gl.getParameter( gl.CURRENT_PROGRAM ), vao = gl.getParameter( gl.VERTEX_ARRAY_BINDING );
+	var blend = gl.isEnabled( gl.BLEND ), depth = gl.isEnabled( gl.DEPTH_TEST ), stencil = gl.isEnabled( gl.STENCIL_TEST ), cull = gl.isEnabled( gl.CULL_FACE );
+	var bs = gl.getParameter( gl.BLEND_SRC_RGB ), bd = gl.getParameter( gl.BLEND_DST_RGB ), bsa = gl.getParameter( gl.BLEND_SRC_ALPHA ), bda = gl.getParameter( gl.BLEND_DST_ALPHA );
+	var be = gl.getParameter( gl.BLEND_EQUATION_RGB ), bea = gl.getParameter( gl.BLEND_EQUATION_ALPHA );
+	var cm = gl.getParameter( gl.COLOR_WRITEMASK ), dm = gl.getParameter( gl.DEPTH_WRITEMASK );
+	gl.useProgram( P.prog ); gl.bindVertexArray( P.vao ); gl.uniform1f( P.k, k );
+	gl.enable( gl.BLEND ); gl.blendFuncSeparate( gl.DST_COLOR, gl.ONE, gl.ZERO, gl.ONE ); gl.blendEquation( gl.FUNC_ADD );
+	gl.disable( gl.DEPTH_TEST ); gl.disable( gl.STENCIL_TEST ); gl.disable( gl.CULL_FACE );
+	gl.colorMask( true, true, true, false ); gl.depthMask( false );
+	gl.drawArrays( gl.TRIANGLES, 0, 3 );
+	P.passes++;
+	gl.colorMask( cm[0], cm[1], cm[2], cm[3] ); gl.depthMask( dm );
+	if ( cull ) gl.enable( gl.CULL_FACE ); if ( stencil ) gl.enable( gl.STENCIL_TEST ); if ( depth ) gl.enable( gl.DEPTH_TEST );
+	gl.blendEquationSeparate( be, bea ); gl.blendFuncSeparate( bs, bd, bsa, bda ); if ( !blend ) gl.disable( gl.BLEND );
+	gl.bindVertexArray( vao ); gl.useProgram( prog );
+	} catch ( e ) { Module.p2exposurePass = { failed: String( e ) }; }
+} );
+#endif
+
 void CMatRenderContext::DrawScreenSpaceRectangle( 
 	IMaterial *pMaterial,
 	int destx, int desty,
@@ -2140,6 +2193,13 @@ void CMatRenderContext::DrawScreenSpaceRectangle(
 	::DrawScreenSpaceRectangle( pMaterial, destx, desty, width, height, 
 		src_texture_x0, src_texture_y0,	src_texture_x1, src_texture_y1,
 		src_texture_width, src_texture_height, pClientRenderable, nXDice, nYDice );
+#ifdef __EMSCRIPTEN__
+	if ( s_flPortExposureGain > 1.01f && !V_stricmp( pMaterial->GetName(), "dev/engine_post" ) )
+	{
+		g_pShaderAPI->FlushBufferedPrimitives();
+		p2_exposure_pass( s_flPortExposureGain - 1.0f );
+	}
+#endif
 	return;
 }
 

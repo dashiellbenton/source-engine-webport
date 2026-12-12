@@ -886,18 +886,22 @@ Module.p2client = (function () {
     });
   }
   // Auto-exposure. Portal 2 measures the frame's luminance histogram with occlusion queries that count pixels; WebGL2's only report
-  // whether any sample passed, so every bucket looked full and the tone-map scale sat at mat_autoexposure_min (0.5): the whole picture at
-  // half brightness. The page measures instead: every 8th present the frame is reduced to 16x16 by a linear blit and read back; its mean
-  // linear luminance, divided by the scale it was drawn with, is the scene's, and mat_force_tonemap_scale moves toward
-  // exposureTarget / luminance, within the map's tonemap controller range (else mat_autoexposure_min and max), at
-  // mat_hdr_manual_tonemap_rate per second. ?noexposure: the client's own.
+  // whether any sample passed, so every bucket looked full and the tone-map scale sat at mat_autoexposure_min (0.5). The page measures
+  // instead: every 8th present the frame is reduced to 16x16 by a linear blit and read back (asynchronously). The exposure follows the
+  // game's own rule (client viewpostprocess, new algorithm): the luminance below which all but mat_tonemap_percent_bright_pixels of the
+  // pixels lie is brought to mat_tonemap_percent_target, the median to at least mat_tonemap_min_avglum, within the map's tonemap
+  // controller range (else mat_autoexposure_min and max), at mat_hdr_manual_tonemap_rate per second. The browser build is LDR, where the
+  // tone-map scale reaches no shader, so above EXPOSURE_REF (the exposure the LDR picture matches: sp_a1_intro1's first room, whose range
+  // tops out at 1.5) the fork brightens the frame before the HUD by (exposure / EXPOSURE_REF) ^ (1 / 2.2), through p2_set_exposure
+  // (CMatRenderContext::DrawScreenSpaceRectangle). Darker than the reference is left alone. ?noexposure: the client's own.
+  var EXPOSURE_REF = 1.5;
   var exposure = null;
   function startExposure() {
     if (exposure || typeof GLctx === 'undefined' || /[?&]noexposure\b/.test(location.search)) return;
     var gl = GLctx, cv = function (n) { return rt.cvars.get(n) || 0; }, force = cv('mat_force_tonemap_scale');
     if (!force) return;
     var fl = function (b, d) { return b ? rt.dv.getFloat32(rt.r32(b + 28) + 44, true) : d; };
-    var tex = gl.createTexture(), fb = gl.createFramebuffer(), px = new Uint8Array(16 * 16 * 4), lin = new Float32Array(256);
+    var tex = gl.createTexture(), fb = gl.createFramebuffer(), px = new Uint8Array(16 * 16 * 4), lin = new Float32Array(256), lum = new Float32Array(256);
     for (var k = 0; k < 256; k++) { var c = k / 255; lin[k] = c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }
     var prevTex = gl.getParameter(gl.TEXTURE_BINDING_2D);
     gl.bindTexture(gl.TEXTURE_2D, tex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 16, 16, 0, gl.RGBA, gl.UNSIGNED_BYTE, null); gl.bindTexture(gl.TEXTURE_2D, prevTex);
@@ -914,7 +918,7 @@ Module.p2client = (function () {
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pbo); gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, px); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, prevPack);
       return true;
     };
-    exposure = { scale: 1, scene: 0, target: 0.22 };
+    exposure = { scale: 1, scene: 0, gain: 1 };
     rt.dv.setFloat32(rt.r32(force + 28) + 44, 1, true);
     report.exposure = exposure;
     gl.blitFramebuffer = function (x0, y0, x1, y1) {
@@ -936,18 +940,30 @@ Module.p2client = (function () {
           if (scissor) gl.enable(gl.SCISSOR_TEST);
           if (!collected) return blit.apply(gl, arguments);
           var sum = 0;
-          for (var i = 0; i < 1024; i += 4) sum += 0.2126 * lin[px[i]] + 0.7152 * lin[px[i + 1]] + 0.0722 * lin[px[i + 2]];
+          for (var i = 0; i < 1024; i += 4) {
+            sum += 0.2126 * lin[px[i]] + 0.7152 * lin[px[i + 1]] + 0.0722 * lin[px[i + 2]];
+            lum[i >> 2] = (0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2]) / 255; // display values, as the game's histogram reads them
+          }
+          lum.sort();
           var now = performance.now(), dt = Math.min(0.5, (now - last) / 1000); last = now;
-          var scene = exposure.scene = Math.max(1e-4, sum / 256 / exposure.scale);
+          var shown = Math.max(exposure.scale, EXPOSURE_REF); // the exposure the measured frame was drawn at
+          exposure.scene = Math.max(1e-4, sum / 256 / shown);
           var lo = fl(cv('mat_autoexposure_min'), 0.5), hi = fl(cv('mat_autoexposure_max'), 2), rate = fl(cv('mat_hdr_manual_tonemap_rate'), 1);
           // The map's env_tonemap_controller, as the client copied it (0x9e1d00): custom min at 0x19917f0 if the byte at 0x19917f6 is set,
           // custom max at 0x19917ec if 0x19917f5 (times mat_autoexposure_max_multiplier, as the client's own range at 0xd90c20)
           if (rt.u8[base + 0x19917f6]) { var cmin = rt.dv.getFloat32(base + 0x19917f0, true); if (cmin > 0) lo = cmin; }
           if (rt.u8[base + 0x19917f5]) { var cmax = rt.dv.getFloat32(base + 0x19917ec, true); if (cmax > 0) hi = cmax * fl(cv('mat_autoexposure_max_multiplier'), 1); }
           hi = Math.max(hi, lo);
-          var want = Math.min(hi, Math.max(lo, exposure.target / scene));
+          var bright = fl(cv('mat_tonemap_percent_bright_pixels'), 2), target = fl(cv('mat_tonemap_percent_target'), 60) / 100, minAvg = fl(cv('mat_tonemap_min_avglum'), 3) / 100;
+          var atBright = lum[Math.min(255, Math.floor(256 * (1 - bright / 100)))], atMedian = lum[128];
+          var scalar = Math.max(target / Math.max(1e-3, atBright), minAvg / Math.max(1e-3, atMedian));
+          exposure.atBright = atBright; exposure.atMedian = atMedian;
+          var want = Math.min(hi, Math.max(lo, shown * scalar));
           exposure.scale += (want - exposure.scale) * Math.min(1, dt * rate * 2);
           rt.dv.setFloat32(rt.r32(force + 28) + 44, exposure.scale, true);
+          exposure.gain = Math.min(2, Math.pow(Math.max(1, exposure.scale / EXPOSURE_REF), 1 / 2.2));
+          if (!exposure.set) { try { exposure.set = resolveGlobalSymbol('p2_set_exposure').sym; } catch (err) { exposure.set = function () {}; } }
+          exposure.set(exposure.gain);
         }
       }
       return blit.apply(gl, arguments);
