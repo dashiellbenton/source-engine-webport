@@ -26,6 +26,8 @@ async function saveLibs(game, map) { await put('libraries', game, Object.fromEnt
 
 // ?nopicker uses the folder input instead (browsers without the picker; automated tests, which can't answer its dialog)
 const hasPicker = typeof window !== 'undefined' && 'showDirectoryPicker' in window && !/[?&]nopicker\b/.test(location.search);
+// ?game=portal2 or ?game=portal: the game to open when the picked folder holds both (steamapps/common)
+export const WANT = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('game') : null;
 
 // The folder holding a game's gameinfo.txt: the picked folder, or one inside it (the player picked steamapps/common)
 async function findInstall(dir) {
@@ -36,12 +38,15 @@ async function findInstall(dir) {
   };
   let games = await isInstall(dir);
   if (games.length) return { dir, games };
+  let first = null;
   for await (const [, h] of dir.entries()) {
     if (h.kind !== 'directory') continue;
     games = await isInstall(h);
-    if (games.length) return { dir: h, games };
+    if (!games.length) continue;
+    if (!WANT || games.includes(WANT)) return { dir: h, games };
+    first = first || { dir: h, games };
   }
-  return null;
+  return first;
 }
 
 // Lists only what the games read: their search folders, and their libraries if the install has them (a Linux one). Two passes, so the
@@ -86,7 +91,7 @@ export async function openHandle(dir, progress) {
   const found = await findInstall(dir);
   if (!found) throw new Error('No Portal or Portal 2 install in "' + dir.name + '" (no portal/gameinfo.txt or portal2/gameinfo.txt).');
   const files = await scanInstall(found.dir, found.games, (n, total) => progress(n, total ? 'Opening ' + found.dir.name + ': ' + n + ' of ' + total + ' files' : 'Listing ' + found.dir.name + ': ' + n + ' files...', total));
-  await put('folders', 'install', found.dir);
+  await put('folders', 'install', dir); // the folder as picked, so steamapps/common can open the other game next time
   return fromFiles(files, found.games, found.dir.name);
 }
 
@@ -106,7 +111,8 @@ function pickInstallFromInput(input, progress) {
       if (!all.length) return resolve(null);
       progress(all.length, 'Reading ' + all.length + ' files...');
       const rel = all.map((f) => f.webkitRelativePath.split('/').slice(1).join('/'));
-      const info = rel.find((p) => /(^|\/)(portal2|portal)\/gameinfo\.txt$/.test(p));
+      const infos = rel.filter((p) => /(^|\/)(portal2|portal)\/gameinfo\.txt$/.test(p));
+      const info = (WANT && GAMES[WANT] && infos.find((p) => p.endsWith(GAMES[WANT].gameinfo))) || infos[0];
       if (!info) return reject(new Error('No Portal or Portal 2 install in that folder (no portal/gameinfo.txt or portal2/gameinfo.txt).'));
       const base = info.replace(/(portal2|portal)\/gameinfo\.txt$/, '');
       const games = Object.keys(GAMES).filter((g) => rel.includes(base + GAMES[g].gameinfo));

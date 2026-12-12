@@ -54,7 +54,7 @@
 
 <script type="module">
 import { GAMES } from './files.js';
-import { pickInstall, rememberedInstall, reopenInstall, openPack, loadLibs, libsMissing, pickLibs, makeSource, isolate } from './common.js';
+import { WANT, pickInstall, rememberedInstall, reopenInstall, openPack, loadLibs, libsMissing, pickLibs, makeSource, isolate } from './common.js';
 
 const $ = (id) => document.getElementById(id);
 const status = (text, cls) => { $('status').textContent = text; $('status').className = cls || ''; };
@@ -84,6 +84,7 @@ async function use(p) {
   $('which').innerHTML = '';
   for (const g of p.games) { const o = document.createElement('option'); o.value = g; o.textContent = GAMES[g].title; $('which').append(o); }
   $('which').disabled = p.games.length < 2;
+  if (p.games.includes(WANT)) $('which').value = WANT;
   $('startBox').hidden = false;
   await check();
 }
