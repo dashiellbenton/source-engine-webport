@@ -80,8 +80,11 @@ function fromFiles(files, games, name) {
 }
 
 // Opens the folder picker (Chromium: no upload prompt, and only the needed folders are read; elsewhere a folder input)
-export async function pickInstall(progress, input) {
-  if (!hasPicker) return pickInstallFromInput(input, progress);
+// upload: the folder input even where the picker exists. Chromium's picker refuses every folder under Program Files and Program Files
+// (x86) ("contains system files"), where Steam installs on Windows by default; the folder input has no such list. Nothing is uploaded.
+export const hasFolderPicker = hasPicker;
+export async function pickInstall(progress, input, upload) {
+  if (!hasPicker || upload) return pickInstallFromInput(input, progress);
   let dir;
   try { dir = await showDirectoryPicker({ id: 'source-web-install', mode: 'read' }); } catch (err) { return null; } // cancelled
   return openHandle(dir, progress);
