@@ -19,6 +19,7 @@
     <h2>1. Your game</h2>
     <div class="row">
       <button id="folder">Pick install folder</button>
+      <button id="folderUpload" hidden>Pick folder in Program Files</button>
       <input type="file" id="folderInput" webkitdirectory multiple>
     </div>
     <div id="status"></div>
@@ -50,7 +51,7 @@
 
 <script type="module">
 import { GAMES, packHeader } from './files.js';
-import { pickInstall, loadLibs, libsMissing, pickLibs, makeSource } from './common.js';
+import { hasFolderPicker, pickInstall, loadLibs, libsMissing, pickLibs, makeSource } from './common.js';
 
 const $ = (id) => document.getElementById(id);
 const status = (text, cls) => { $('status').textContent = text; $('status').className = cls || ''; };
@@ -69,7 +70,9 @@ async function check() {
 }
 
 const progress = (n, text, total) => { status(text); const b = $('scanBar'); b.hidden = !total || n >= total; b.max = total || 1; b.value = n; };
-$('folder').onclick = () => pickInstall(progress, $('folderInput')).then(async (p) => {
+// Chromium's folder picker refuses folders under Program Files: the second button uses the folder input (release/common.js)
+$('folderUpload').hidden = !hasFolderPicker;
+const pickFolder = (upload) => pickInstall(progress, $('folderInput'), upload).then(async (p) => {
   if (!p) return;
   picked = p;
   $('which').innerHTML = '';
@@ -77,6 +80,8 @@ $('folder').onclick = () => pickInstall(progress, $('folderInput')).then(async (
   $('saveBox').hidden = false;
   await check();
 }, (err) => { $('scanBar').hidden = true; status(err.message, 'bad'); });
+$('folder').onclick = () => pickFolder(false);
+$('folderUpload').onclick = () => pickFolder(true);
 $('which').onchange = check;
 $('libs').onclick = async () => {
   const game = $('which').value, n = await pickLibs(game, $('libsInput')).catch(() => -1);

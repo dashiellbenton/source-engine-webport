@@ -499,10 +499,10 @@ Module.p2move = (function () {
   // IPartitionEnumerator (EnumElement, slot 0: ITERATION_STOP 1 ends it) for every entity whose box overlaps. They were stubs answering
   // nothing, so everything that looks around itself found nobody: the player couldn't grab a cube through a portal (sp_a1_intro4, the
   // use search through the portal pair), and box/sphere searches came up empty. List masks: solid 1, trigger 2, non-static 16 (which
-  // also takes SOLID_NOT entities). Portal 2's pushable list 1024, which every pusher (func_tracktrain, func_door, func_movelinear) asks
-  // for what rides or blocks it, is left unanswered for now: answered, sp_a1_intro6's departure car read as solid all through its inside
-  // for the player standing in it, so it blocked on the player and never left (PORT_STATE: pushers). Unanswered, pushers move through
-  // whatever is in their way, and an elevator rises through a player who sent no command that tick (a stalled tab).
+  // also takes SOLID_NOT entities). Portal 2's pushable list 1024 is what every pusher (func_tracktrain, func_door, func_movelinear) asks
+  // for what rides or blocks it, answered like 16. Unanswered, pushers moved through whatever was in their way, and an elevator rose
+  // through a player who sent no command that tick (a stalled tab, a demo replay's idle ticks). sp_a1_intro6's departure car looked
+  // blocked by the player once this was answered, but only because the map check dropped the player into the car's roof.
   var partitionCache = { tick: -1, list: [] };
   // Handles (CreateHandle 0 and 1, DestroyHandle 2) name the entity for HideElement 8 / UnhideElement 9: pushers hide themselves while
   // they trace what they push (CPhysicsPushedEntities), and a hidden entity is left out of traces and queries. With every handle 0 and
@@ -540,7 +540,7 @@ Module.p2move = (function () {
     for (var k = 0; k < list.length; k++) {
       var e = list[k];
       if (partHidden.size && partHidden.has(e.unk)) continue;
-      if (!((mask & 16) || ((mask & 1) && e.isSolid) || ((mask & 2) && e.trigger))) continue;
+      if (!((mask & 16) || ((mask & 1024) && server.pushable !== false) || ((mask & 1) && e.isSolid) || ((mask & 2) && e.trigger))) continue; // server.pushable = false: tests
       if (!test(e)) continue;
       if ((rt.method(it, 0, e.unk) | 0) === 1) break;
     }

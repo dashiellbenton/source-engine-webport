@@ -19,12 +19,16 @@
     <div class="row">
       <button id="folder">Pick install folder</button>
       <button id="again" hidden></button>
+      <button id="folderUpload" hidden>Pick folder in Program Files</button>
       <label class="button" for="pack">Open .srcpack file</label>
       <input type="file" id="pack" accept=".srcpack">
       <input type="file" id="folderInput" webkitdirectory multiple>
     </div>
     <p><small>The install folder is the one Steam made, such as <code>steamapps/common/Portal 2</code> (picking <code>steamapps/common</code>
       works too). Linux or Windows installs both work; a Windows install also needs the game's Linux libraries once (step 2).</small></p>
+    <p id="uploadNote" hidden><small>Steam in <code>Program Files</code>? Chrome won't open folders there with the first button ("contains system
+      files"). Use <b>Pick folder in Program Files</b> and pick <code>steamapps/common/Portal 2</code> (or <code>Portal</code>) itself. The browser
+      asks whether to "upload" the files: nothing leaves your computer, the page only reads them.</small></p>
     <div id="status"></div>
     <progress id="scanBar" hidden></progress>
   </section>
@@ -54,7 +58,7 @@
 
 <script type="module">
 import { GAMES } from './files.js';
-import { pickInstall, rememberedInstall, reopenInstall, openPack, loadLibs, libsMissing, pickLibs, makeSource, isolate } from './common.js';
+import { WANT, hasFolderPicker, pickInstall, rememberedInstall, reopenInstall, openPack, loadLibs, libsMissing, pickLibs, makeSource, isolate } from './common.js';
 
 const $ = (id) => document.getElementById(id);
 const status = (text, cls) => { $('status').textContent = text; $('status').className = cls || ''; };
@@ -84,6 +88,7 @@ async function use(p) {
   $('which').innerHTML = '';
   for (const g of p.games) { const o = document.createElement('option'); o.value = g; o.textContent = GAMES[g].title; $('which').append(o); }
   $('which').disabled = p.games.length < 2;
+  if (p.games.includes(WANT)) $('which').value = WANT;
   $('startBox').hidden = false;
   await check();
 }
@@ -91,6 +96,8 @@ const failed = (err) => { $('scanBar').hidden = true; status(err.message || Stri
 const progress = (n, text, total) => { status(text); const b = $('scanBar'); b.hidden = !total || n >= total; b.max = total || 1; b.value = n; };
 
 $('folder').onclick = () => pickInstall(progress, $('folderInput')).then(use, failed);
+$('folderUpload').hidden = $('uploadNote').hidden = !hasFolderPicker;
+$('folderUpload').onclick = () => pickInstall(progress, $('folderInput'), true).then(use, failed);
 $('pack').onchange = () => { const f = $('pack').files[0]; $('pack').value = ''; if (f) openPack(f).then(use, (err) => failed(new Error('Can\'t read that pack: ' + err.message))); };
 $('which').onchange = check;
 $('libs').onclick = async () => {
