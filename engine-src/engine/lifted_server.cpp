@@ -24,16 +24,17 @@
 // The fork's vphysics calls an IMotionEvent each simulation step (CGrabController holding a cube, CPhysicsShadowController
 // users and other motion controllers). The guest's handler is an x86 object, so the page hands vphysics one of these instead, which
 // calls the guest's Simulate (its slot 0) through server_move.js. Made once per guest handler and never freed: few exist.
-EM_JS(int, lifted_server_js_motion, (int guest, int controller, int object, float dt, int linear, int angular), {
-	return Module.p2move.motionSimulate(guest, controller, object, dt, linear, angular);
+// side: 0 the lifted server, 1 the lifted client (Module.p2physicsBridge in server_move.js).
+EM_JS(int, lifted_server_js_motion, (int side, int guest, int controller, int object, float dt, int linear, int angular), {
+	return Module.p2phys[side].motion(guest, controller, object, dt, linear, angular);
 });
 class CLiftedMotionEvent : public IMotionEvent
 {
 public:
-	int m_Guest;
+	int m_Side, m_Guest;
 	simresult_e Simulate(IPhysicsMotionController *pController, IPhysicsObject *pObject, float deltaTime, Vector &linear, AngularImpulse &angular)
 	{
-		return (simresult_e)lifted_server_js_motion(m_Guest, (int)pController, (int)pObject, deltaTime, (int)&linear, (int)&angular);
+		return (simresult_e)lifted_server_js_motion(m_Side, m_Guest, (int)pController, (int)pObject, deltaTime, (int)&linear, (int)&angular);
 	}
 };
 // ---- Scenes for the lifted server ----
@@ -74,55 +75,92 @@ extern "C" EMSCRIPTEN_KEEPALIVE int LiftedServer_SceneCache(int op, int a, int b
 // The game's IPhysicsCollisionSolver (CCollisionSolver: which pairs collide, which penetrations to solve, when to freeze), the same
 // way: SetCollisionSolver had been dropped, so vphysics treated every pair as colliding and kept resolving penetrations between doors,
 // brushes and bone followers that the game filters out, about a third of each frame. Slots 0-4 in the header's order.
-EM_JS(int, lifted_server_js_solver, (int guest, int slot, int a, int b, int c, int d, float e), {
-	return Module.p2move.solverCall(guest, slot, a, b, c, d, e);
+EM_JS(int, lifted_server_js_solver, (int side, int guest, int slot, int a, int b, int c, int d, float e), {
+	return Module.p2phys[side].solver(guest, slot, a, b, c, d, e);
 });
 class CLiftedCollisionSolver : public IPhysicsCollisionSolver
 {
 public:
-	int m_Guest;
+	int m_Side, m_Guest;
 	int ShouldCollide(IPhysicsObject *pObj0, IPhysicsObject *pObj1, void *pGameData0, void *pGameData1)
 	{
-		return lifted_server_js_solver(m_Guest, 0, (int)pObj0, (int)pObj1, (int)pGameData0, (int)pGameData1, 0);
+		return lifted_server_js_solver(m_Side, m_Guest, 0, (int)pObj0, (int)pObj1, (int)pGameData0, (int)pGameData1, 0);
 	}
 	int ShouldSolvePenetration(IPhysicsObject *pObj0, IPhysicsObject *pObj1, void *pGameData0, void *pGameData1, float dt)
 	{
-		return lifted_server_js_solver(m_Guest, 1, (int)pObj0, (int)pObj1, (int)pGameData0, (int)pGameData1, dt);
+		return lifted_server_js_solver(m_Side, m_Guest, 1, (int)pObj0, (int)pObj1, (int)pGameData0, (int)pGameData1, dt);
 	}
-	bool ShouldFreezeObject(IPhysicsObject *pObject) { return lifted_server_js_solver(m_Guest, 2, (int)pObject, 0, 0, 0, 0) & 0xff; }
-	int AdditionalCollisionChecksThisTick(int currentChecksDone) { return lifted_server_js_solver(m_Guest, 3, currentChecksDone, 0, 0, 0, 0); }
+	bool ShouldFreezeObject(IPhysicsObject *pObject) { return lifted_server_js_solver(m_Side, m_Guest, 2, (int)pObject, 0, 0, 0, 0) & 0xff; }
+	int AdditionalCollisionChecksThisTick(int currentChecksDone) { return lifted_server_js_solver(m_Side, m_Guest, 3, currentChecksDone, 0, 0, 0, 0); }
 	bool ShouldFreezeContacts(IPhysicsObject **pObjectList, int objectCount)
 	{
-		return lifted_server_js_solver(m_Guest, 4, (int)pObjectList, objectCount, 0, 0, 0) & 0xff;
+		return lifted_server_js_solver(m_Side, m_Guest, 4, (int)pObjectList, objectCount, 0, 0, 0) & 0xff;
 	}
 };
-extern "C" EMSCRIPTEN_KEEPALIVE IPhysicsCollisionSolver *LiftedServer_CollisionSolver(int guest)
+// One stand-in per side and guest handler, made on first use and never freed: few exist
+template <class T> static T *LiftedPhysicsHandler(int side, int guest)
 {
-	static std::unordered_map<int, CLiftedCollisionSolver *> s_Solvers;
+	static std::unordered_map<int, T *> s_Handlers[2];
 	if (!guest)
 		return NULL;
-	CLiftedCollisionSolver *&solver = s_Solvers[guest];
-	if (!solver)
+	T *&h = s_Handlers[side][guest];
+	if (!h)
 	{
-		solver = new CLiftedCollisionSolver;
-		solver->m_Guest = guest;
+		h = new T;
+		h->m_Side = side;
+		h->m_Guest = guest;
 	}
-	return solver;
+	return h;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE IPhysicsCollisionSolver *LiftedServer_CollisionSolver(int guest) { return LiftedPhysicsHandler<CLiftedCollisionSolver>(0, guest); }
+extern "C" EMSCRIPTEN_KEEPALIVE IPhysicsCollisionSolver *LiftedClient_CollisionSolver(int guest) { return LiftedPhysicsHandler<CLiftedCollisionSolver>(1, guest); }
+
+// The game's IPhysicsCollisionEvent (CPortal_CollisionEvent), the same way: SetCollisionEventHandler had been dropped, so no
+// vphysics trigger ever told its entity that something entered (excursion funnels let the player fall through) and no impact or friction
+// event reached the game. Slots 0-9 in the header's order, which Portal 2's vtable keeps (slot 8, ObjectEnterTrigger, calls the
+// trigger entity's StartTouch). Events carrying an IPhysicsCollisionData pass it as a native pointer: the page answers the guest's
+// calls on it through LiftedServer_CollisionData.
+EM_JS(int, lifted_server_js_collision, (int side, int guest, int slot, int a, int b, int c, int d, float e, int f), {
+	return Module.p2phys[side].collision(guest, slot, a, b, c, d, e);
+});
+class CLiftedCollisionEvent : public IPhysicsCollisionEvent
+{
+public:
+	int m_Side, m_Guest;
+	void PreCollision(vcollisionevent_t *pEvent) { lifted_server_js_collision(m_Side, m_Guest, 0, (int)pEvent, 0, 0, 0, 0, 0); }
+	void PostCollision(vcollisionevent_t *pEvent) { lifted_server_js_collision(m_Side, m_Guest, 1, (int)pEvent, 0, 0, 0, 0, 0); }
+	void Friction(IPhysicsObject *pObject, float energy, int surfaceProps, int surfacePropsHit, IPhysicsCollisionData *pData)
+	{
+		lifted_server_js_collision(m_Side, m_Guest, 2, (int)pObject, surfaceProps, surfacePropsHit, (int)pData, energy, 0);
+	}
+	void StartTouch(IPhysicsObject *p1, IPhysicsObject *p2, IPhysicsCollisionData *pData) { lifted_server_js_collision(m_Side, m_Guest, 3, (int)p1, (int)p2, (int)pData, 0, 0, 0); }
+	void EndTouch(IPhysicsObject *p1, IPhysicsObject *p2, IPhysicsCollisionData *pData) { lifted_server_js_collision(m_Side, m_Guest, 4, (int)p1, (int)p2, (int)pData, 0, 0, 0); }
+	void FluidStartTouch(IPhysicsObject *pObject, IPhysicsFluidController *pFluid) { lifted_server_js_collision(m_Side, m_Guest, 5, (int)pObject, (int)pFluid, 0, 0, 0, 0); }
+	void FluidEndTouch(IPhysicsObject *pObject, IPhysicsFluidController *pFluid) { lifted_server_js_collision(m_Side, m_Guest, 6, (int)pObject, (int)pFluid, 0, 0, 0, 0); }
+	void PostSimulationFrame() { lifted_server_js_collision(m_Side, m_Guest, 7, 0, 0, 0, 0, 0, 0); }
+	void ObjectEnterTrigger(IPhysicsObject *pTrigger, IPhysicsObject *pObject) { lifted_server_js_collision(m_Side, m_Guest, 8, (int)pTrigger, (int)pObject, 0, 0, 0, 0); }
+	void ObjectLeaveTrigger(IPhysicsObject *pTrigger, IPhysicsObject *pObject) { lifted_server_js_collision(m_Side, m_Guest, 9, (int)pTrigger, (int)pObject, 0, 0, 0, 0); }
+};
+extern "C" EMSCRIPTEN_KEEPALIVE IPhysicsCollisionEvent *LiftedServer_CollisionEvent(int guest) { return LiftedPhysicsHandler<CLiftedCollisionEvent>(0, guest); }
+extern "C" EMSCRIPTEN_KEEPALIVE IPhysicsCollisionEvent *LiftedClient_CollisionEvent(int guest) { return LiftedPhysicsHandler<CLiftedCollisionEvent>(1, guest); }
+// IPhysicsCollisionData for the page: which 0 surface normal, 1 contact point, 2 contact speed
+extern "C" EMSCRIPTEN_KEEPALIVE void LiftedServer_CollisionData(IPhysicsCollisionData *pData, int which, Vector *pOut)
+{
+	if (!pData)
+	{
+		pOut->Init();
+		return;
+	}
+	if (which == 0)
+		pData->GetSurfaceNormal(*pOut);
+	else if (which == 1)
+		pData->GetContactPoint(*pOut);
+	else
+		pData->GetContactSpeed(*pOut);
 }
 
-extern "C" EMSCRIPTEN_KEEPALIVE IMotionEvent *LiftedServer_MotionEvent(int guest)
-{
-	static std::unordered_map<int, CLiftedMotionEvent *> s_Events;
-	if (!guest)
-		return NULL;
-	CLiftedMotionEvent *&e = s_Events[guest];
-	if (!e)
-	{
-		e = new CLiftedMotionEvent;
-		e->m_Guest = guest;
-	}
-	return e;
-}
+extern "C" EMSCRIPTEN_KEEPALIVE IMotionEvent *LiftedServer_MotionEvent(int guest) { return LiftedPhysicsHandler<CLiftedMotionEvent>(0, guest); }
+extern "C" EMSCRIPTEN_KEEPALIVE IMotionEvent *LiftedClient_MotionEvent(int guest) { return LiftedPhysicsHandler<CLiftedMotionEvent>(1, guest); }
 
 // The page's ServerGameClients004 call: slot is the fork's IServerGameClients slot, edicts cross as indices (-1 for none).
 // Returns a double so ProcessUsercmds' float comes back.

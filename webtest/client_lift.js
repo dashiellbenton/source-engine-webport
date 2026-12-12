@@ -180,6 +180,7 @@ Module.p2client = (function () {
   var SLOT_SHIFT = { IMaterialSystem: [[15, 1], [18, 2], [19, 0], [20, 2], [21, 0], [22, 1]], IVEngineClient: [[90, null], [95, -5]], IMatRenderContext: [[114, 1], [163, null], [164, 0], [165, null], [167, -2]] };
   var IFACES = [['VGUI_Surface031', 'ISurface'], ['VGUI_Panel009', 'IPanel'], ['VGUI_ivgui008', 'IVGui'], ['VGUI_Input005', 'IInput'], ['VGUI_System010', 'ISystem'], ['VGUI_Scheme010', 'IScheme_Manager']];
   var leafInts = { at: 0, size: 0 }, vtables = {}, classOfVtable = null, tables = null, proxyFor = null, rawCall = null, guestPanels = new Set();
+  var clientPhysics = null, clientPhysicsOff = typeof location !== "undefined" && /[?&]noclientphysics\b/.test(location.search); // Module.p2physicsBridge, side 1
   // Red and blue of n vertices' colour and specular bytes, in place (see the IMesh unlocks in before)
   function swapVertexColors(desc, n) {
     if (!desc) return;
@@ -297,7 +298,9 @@ Module.p2client = (function () {
       // The material system's release, restore, end-frame, level-shutdown and mode-change callbacks are guest functions the native side would
       // call directly (RestoreShaderObjects faulted on the shadow manager's after an HDR switch), so registering them is dropped too
       if (cls === 'IMaterialSystem' && /^(Add|Remove)(ReleaseFunc|RestoreFunc|EndFrameCleanupFunc|OnLevelShutdownFunc|ModeChangeCallBack)$/.test(r.name)) return function () { var k = cls + '.' + r.name + ' (callback dropped)'; globalThis.softSlots[k] = (globalThis.softSlots[k] || 0) + 1; return 0; };
-      if ((/^IPhysics(Environment)?$/.test(cls) && /^(SetCollisionEventHandler|SetObjectEventHandler|SetConstraintEventHandler|SetCollisionSolver|CreateMotionController|SetDebugOverlay|TraceRay|SweepCollideable)$/.test(r.name)) || (cls === 'IMDLCache' && r.name === 'SetCacheNotify')) return function () { var k = cls + '.' + r.name + ' (callback dropped)'; globalThis.softSlots[k] = (globalThis.softSlots[k] || 0) + 1; return 0; };
+      // The collision solver, collision events and motion controllers have native stand-ins (Module.p2physicsBridge, side 1): without the
+      // solver the client's debris (tb_intro's papers and monitors) collided with each other and its physics took three quarters of each frame
+      if ((/^IPhysics(Environment)?$/.test(cls) && (clientPhysicsOff ? /^(SetCollisionEventHandler|SetObjectEventHandler|SetConstraintEventHandler|SetCollisionSolver|CreateMotionController|SetDebugOverlay|TraceRay|SweepCollideable)$/ : /^(SetObjectEventHandler|SetConstraintEventHandler|SetDebugOverlay|TraceRay|SweepCollideable)$/).test(r.name)) || (cls === 'IMDLCache' && r.name === 'SetCacheNotify')) return function () { var k = cls + '.' + r.name + ' (callback dropped)'; globalThis.softSlots[k] = (globalThis.softSlots[k] || 0) + 1; return 0; };
       // The client asks the material system for its own Portal 2 version name, which the fork's doesn't know. Answer with the proxy, as the real one would.
       if (cls === 'IMaterialSystem' && r.name === 'QueryInterface') return function () { return rt.cstr(at(8)) === 'VMaterialSystem080' ? at(4) : 0; };
       if (cls === 'IScheme' && r.name === 'GetColor') return function () {
@@ -314,6 +317,10 @@ Module.p2client = (function () {
       return nm ? rt.cstr(nm) : '?';
     }
     function before(cls, r, a) {
+      if (!clientPhysicsOff && (cls === 'IPhysicsEnvironment' || cls === 'IPhysicsMotionController')) {
+        if (!clientPhysics) clientPhysics = Module.p2physicsBridge(1, rt, regs, function (c, p) { return proxyFor(c, p); }, report);
+        clientPhysics.handle(cls, r, a);
+      }
       // Game event listeners: the guest's object becomes a native listener that calls it back (lifted_client.cpp LiftedEventListener)
       if (cls === 'IGameEventManager2' && /Listener$/.test(r.name) && a[1]) a[1] = resolveGlobalSymbol('LiftedEventListener').sym(0, a[1]) >>> 0;
       // Tests: report.matCalls counts render context calls; report.recordMat = n logs the next n with their arguments to report.matSeq;
@@ -376,7 +383,7 @@ Module.p2client = (function () {
     var panel3d = rt.malloc(24);
     rt.provide('MatSystemSurface006', rt.iface('MatSystemSurface006', {
       // DrawSetTextureMaterial(id, material): the movie screens' material (a proxy from VBik001 slot 12) on a surface texture ID
-      165: function () { var m = rt.arg(2) >>> 0; if (m && rt.r32(m) === vtables.IMaterial) m = rt.r32(m + 4); resolveGlobalSymbol('p2_surface_texture_material').sym(rt.arg(1), m); },
+      165: function () { var m0 = rt.arg(2) >>> 0, m = m0; if (m && rt.r32(m) === vtables.IMaterial) m = rt.r32(m + 4); var t = report.surfaceMaterials = report.surfaceMaterials || []; if (t.length < 8) t.push([rt.arg(1), m0.toString(16), m.toString(16), (rt.r32(m0) >>> 0).toString(16), (vtables.IMaterial >>> 0).toString(16)]); resolveGlobalSymbol('p2_surface_texture_material').sym(rt.arg(1), m); }, // tests: report.surfaceMaterials, the first few [id, argument, material, its vtable, the IMaterial proxy vtable]
       164: function () { for (var k = 0; k < 6; k++) rt.w32(panel3d + k * 4, at(8 + k * 4)); Module.wasmTable.get(natives.renderView)(-13, panel3d); return undefined; } }));
     // IResourceAccessControl (VResourceAccessControl001): IsAccessAllowed(type, name) is slot 12. A new particle effect asks it with type 3
     // (particle system) and takes the "error" definition when refused, so as a soft interface every particle effect (portal edges, the
@@ -384,7 +391,7 @@ Module.p2client = (function () {
     rt.provide('VResourceAccessControl001', rt.iface('VResourceAccessControl001', { 12: function () { return 1; } }));
     // VBik001, Portal 2's Bink interface (elevator and in-world movie screens): short handles over the fork's IVideoServices, in
     // engine/lifted_video.cpp. SetFrame (slot 18; the screens ask for frame 1 when they come into view) is left alone: the movies loop.
-    var bik = function (n) { return resolveGlobalSymbol('p2_bik_' + n).sym; }, bikHandle = function () { return rt.arg(1) & 0xffff; };
+    var bik = function (n) { var b = report.bik = report.bik || {}; b[n] = (b[n] || 0) + 1; return resolveGlobalSymbol('p2_bik_' + n).sym; }, bikHandle = function () { return rt.arg(1) & 0xffff; }; // tests: report.bik counts calls per slot
     rt.provide('VBik001', rt.iface('VBik001', {
       8: function () { return bik('create')(rt.arg(1), rt.arg(2), rt.arg(3), rt.arg(4) & 0xff) & 0xffff; },
       9: function () { bik('destroy')(bikHandle()); },

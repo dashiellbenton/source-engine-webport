@@ -653,12 +653,14 @@ void CMatSystemTexture::SetMaterial( IMaterial *pMaterial )
 		{
 			m_pTexture = tv->GetTextureValue();
 #ifdef __EMSCRIPTEN__
-			// Port: a video material's texture (video_bink names it after the material: VideoBIKMaterial%i from Portal 2's movie
-			// screens, VideoMaterial_*) gets its bits from the decoder's own regenerator. Portal 2's client puts movies on procedural
-			// texture IDs, and the surface's empty regenerator replaced the decoder's: the screens showed nothing.
-			if ( m_pTexture && !V_strnicmp( m_pTexture->GetName(), "Video", 5 ) )
+			// Port: only the surface's own procedural textures (__vgui_texture_N for DrawSetTextureRGBA, __font_page_N for fonts) get the surface's
+			// regenerator. Anything else bound to a procedural ID through DrawSetTextureMaterial keeps its own: Portal 2's client puts
+			// its Bink movie screens on procedural IDs, and the surface's empty regenerator replaced the decoder's (the screens drew
+			// blank). The texture isn't kept either: CleanUpMaterial would clear its regenerator when the ID is rebound or freed (the
+			// material holds it alive). Material and texture names carry no extension, so the movie can't be told by its name.
+			if ( m_pTexture && V_strncmp( m_pTexture->GetName(), "__", 2 ) )
 			{
-				m_pTexture->IncrementReferenceCount();
+				m_pTexture = NULL;
 				return;
 			}
 #endif

@@ -1755,6 +1755,8 @@ private:
 
 	virtual const char* GetMapEntitiesString();
 	virtual void BuildEntityClusterList( edict_t *pEdict, PVSInfo_t *pPVSInfo );
+public:
+	void BuildClusterListFromBounds( const Vector &vecWorldMins, const Vector &vecWorldMaxs, PVSInfo_t *pPVSInfo );
 	virtual void CleanUpEntityClusterList( PVSInfo_t *pPVSInfo );
 	virtual void SolidMoved( edict_t *pSolidEnt, ICollideable *pSolidCollide, const Vector* pPrevAbsOrigin, bool accurateBboxTriggerChecks );
 	virtual void TriggerMoved( edict_t *pTriggerEnt, bool accurateBboxTriggerChecks );
@@ -1941,12 +1943,6 @@ inline bool SortClusterLessFunc( const int &left, const int &right )
 
 void CVEngineServer::BuildEntityClusterList( edict_t *pEdict, PVSInfo_t *pPVSInfo )
 {
-	int		i, j;
-	int		topnode;
-	int		leafCount;
-	int		leafs[MAX_TOTAL_ENT_LEAFS], clusters[MAX_TOTAL_ENT_LEAFS];
-	int		area;
-
 	CleanUpEntityClusterList( pPVSInfo );
 	pPVSInfo->m_pClusters = 0;
 	pPVSInfo->m_nClusterCount = 0;
@@ -1960,11 +1956,23 @@ void CVEngineServer::BuildEntityClusterList( edict_t *pEdict, PVSInfo_t *pPVSInf
 	if ( !pCollideable )
 		return;
 
-	topnode = -1;
-
 	//get all leafs, including solids
 	Vector vecWorldMins, vecWorldMaxs;
 	pCollideable->WorldSpaceSurroundingBounds( &vecWorldMins, &vecWorldMaxs );
+	BuildClusterListFromBounds( vecWorldMins, vecWorldMaxs, pPVSInfo );
+}
+
+// The part of BuildEntityClusterList after the entity's bounds (Port: the lifted server's entities have no collideable behind the
+// fork's edicts, so the page passes their bounds here; see LiftedServer_ClusterList below)
+void CVEngineServer::BuildClusterListFromBounds( const Vector &vecWorldMins, const Vector &vecWorldMaxs, PVSInfo_t *pPVSInfo )
+{
+	int		i, j;
+	int		topnode;
+	int		leafCount;
+	int		leafs[MAX_TOTAL_ENT_LEAFS], clusters[MAX_TOTAL_ENT_LEAFS];
+	int		area;
+
+	topnode = -1;
 	leafCount = CM_BoxLeafnums( vecWorldMins, vecWorldMaxs, leafs, MAX_TOTAL_ENT_LEAFS, &topnode );
 
 	// set areas
@@ -2110,3 +2118,20 @@ bool CVEngineServer::IsLowViolence()
 {
 	return g_bLowViolence;
 }
+
+#ifdef __EMSCRIPTEN__
+// Port: BuildEntityClusterList for the lifted server (Portal 2's IVEngineServer slot 74). Its entities' edicts in the page have no fork
+// collideable, so the fork's version left every PVSInfo_t empty and IsInPVS was false for everything (func_monitor cameras never turned
+// on). webtest/server_move.js reads the entity's WorldSpaceSurroundingBounds and clears a dirty PVSInfo_t the same way first.
+#include <emscripten.h>
+extern "C" EMSCRIPTEN_KEEPALIVE void LiftedServer_ClusterList( const float *pMins, const float *pMaxs, PVSInfo_t *pPVSInfo )
+{
+	IVEngineServer *pEngine = &g_VEngineServer;
+	pEngine->CleanUpEntityClusterList( pPVSInfo );
+	pPVSInfo->m_pClusters = 0;
+	pPVSInfo->m_nClusterCount = 0;
+	pPVSInfo->m_nAreaNum = 0;
+	pPVSInfo->m_nAreaNum2 = 0;
+	g_VEngineServer.BuildClusterListFromBounds( Vector( pMins[0], pMins[1], pMins[2] ), Vector( pMaxs[0], pMaxs[1], pMaxs[2] ), pPVSInfo );
+}
+#endif
