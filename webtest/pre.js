@@ -655,3 +655,33 @@ if (typeof window !== 'undefined') (function () {
     document.body.appendChild(d);
   }, 1000);
 })();
+
+// ?alloctrace (debugging): wraps the allocator for every caller and keeps the live total in Module.p2alloc; any request of 1 MB or more
+// is logged with its stack. The wrappers go into wasmImports as the main module is instantiated, before the engine's side modules load
+// and bind their imports (an onRuntimeInitialized hook is too late), and over Module._malloc for the lifted libraries.
+// Leaks: set Module.p2alloc.sample = N to keep every Nth allocation's stack until it is freed (Module.p2alloc.kept).
+// Finds what fills the native heap when a level runs out of it ("native heap full" in webtest/sbrk_cap.c).
+if (typeof window !== 'undefined' && /[?&]alloctrace\b/.test(location.search)) {
+  Module.instantiateWasm = function (info, done) {
+    WebAssembly.instantiateStreaming(fetch('hl2_launcher.wasm'), info).then(function (r) {
+      var ex = r.instance.exports, st = Module.p2alloc = { live: 0, big: 0, log: [], count: 0, sample: 0, kept: new Map() }, usable = ex.malloc_usable_size;
+      var big = function (name, n) { st.big++; if (st.log.length < 400) st.log.push(name + ' ' + n + ' live ' + (st.live >>> 20) + ' MB: ' + new Error().stack.split('\n').slice(2, 16).map(function (l) { return l.trim().replace(/^at /, '').replace(/https?:\/\/[^ )]*\//g, ''); }).join(' | ')); };
+      var wrap = function (name, sizeArg, isFree, isRe) {
+        var f = ex[name]; if (!f) return;
+        var w = function () {
+          if (isFree) { if (arguments[0]) { st.live -= usable(arguments[0]); if (st.kept) st.kept.delete(arguments[0]); } return f.apply(this, arguments); }
+          if (isRe && arguments[0]) { st.live -= usable(arguments[0]); if (st.kept) st.kept.delete(arguments[0]); }
+          var n = arguments[sizeArg] >>> 0, p = f.apply(this, arguments);
+          if (p) { st.live += usable(p); if (st.sample && ++st.count % st.sample === 0) st.kept.set(p, [usable(p), new Error().stack.split('\n').slice(3, 12).map(function (l) { return l.trim().replace(/^at /, '').replace(/https?:\/\/[^ )]*\//g, ''); }).join(' | ')]); }
+          if (n >= (1 << 20)) big(name, n);
+          return p;
+        };
+        wasmImports[name] = w; st[name] = w;
+      };
+      wrap('malloc', 0); wrap('calloc', 1); wrap('realloc', 1, false, true); wrap('free', 0, true); wrap('_Znwj', 0); wrap('_Znaj', 0); wrap('_ZdlPv', 0, true); wrap('_ZdaPv', 0, true); wrap('memalign', 1); wrap('aligned_alloc', 1);
+      done(r.instance, r.module);
+      ['malloc', 'free', 'realloc', 'calloc'].forEach(function (n) { if (st[n]) Module['_' + n] = st[n]; });
+    });
+    return {};
+  };
+}

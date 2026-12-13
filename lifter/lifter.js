@@ -990,6 +990,15 @@ class FnLifter {
     const name = Mnemonic[m];
     const cc = /^Set(.+)$/.exec(name);
     if (cc) return this.set(i, 0, () => this.cond(cc[1].toLowerCase()));
+    // FCMOVcc ST(0), ST(i): x87 conditional move on the integer flags (the unordered forms test PF). Portal 2's client View_Render
+    // reaches an fcmovbe; without it most frames threw partway, skipped their views' releases and leaked a world list each.
+    const fc = /^Fcmov(n?)(b|e|be|u)$/.exec(name);
+    if (fc) {
+      const c = fc[1] ? { b: 'ae', e: 'ne', be: 'a', u: 'np' }[fc[2]] : { b: 'b', e: 'e', be: 'be', u: 'p' }[fc[2]];
+      const t = this.local(F64); this.stGet(this.stReg(i.op1Register)); this.ls(t);
+      this.cond(c); this.e(OP.if, 0x40); this.stSet(0, () => this.lg(t)); this.e(OP.end);
+      return;
+    }
     const cm = /^Cmov(.+)$/.exec(name);
     if (cm) {
       const t = this.local(I32); this.get(i, 1); this.ls(t);
