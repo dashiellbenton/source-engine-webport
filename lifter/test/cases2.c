@@ -76,6 +76,14 @@ NOINLINE unsigned x_comi(double a, double b) {
   __asm__ volatile("fldl %4\n fldl %3\n fcomip %%st(1)\n setb %0\n sete %1\n setp %2\n fstp %%st(0)\n" : "=q"(c), "=q"(z), "=q"(p) : "m"(a), "m"(b) : "st", "st(1)");
   return c | z << 1 | p << 2;
 }
+// fcmovcc after fucomip: each of the 8 conditions picks a (moved) or b (kept), packed into one bit per condition
+NOINLINE unsigned x_fcmov(double a, double b) {
+  unsigned r = 0; double v;
+#define FCM(op, k) __asm__ volatile("fldl %2\n fldl %1\n fucomi %%st(1)\n fxch\n " op " %%st(1), %%st\n fstpl %0\n fstp %%st(0)\n" : "=m"(v) : "m"(a), "m"(b) : "st", "st(1)", "cc"); r |= (v == a) << k;
+  FCM("fcmovb", 0) FCM("fcmove", 1) FCM("fcmovbe", 2) FCM("fcmovu", 3) FCM("fcmovnb", 4) FCM("fcmovne", 5) FCM("fcmovnbe", 6) FCM("fcmovnu", 7)
+#undef FCM
+  return r;
+}
 // rounding: fistp in each mode, frndint, fist 16/32/64, fisttp 32/64
 NOINLINE void x_round(int *o, double a) {
   unsigned short cw, m[4] = { 0x27f, 0x67f, 0xa7f, 0xe7f };
@@ -201,10 +209,10 @@ NOINLINE unsigned run_all(void) {
     double a = g_a[i], b = g_a[j];
     x_ops(o, a, b, (float)b, g_i[j % NI], (short)g_i[j % NI]); for (int k = 0; k < 23; k++) recd(o[k]);
     if (b != 0 && g_i[j % NI] != 0) { x_div(o, a, b, g_i[j % NI]); for (int k = 0; k < 4; k++) recd(o[k]); }
-    rec(x_cmp(a, b, g_i[j % NI])); rec(x_comi(a, b));
+    rec(x_cmp(a, b, g_i[j % NI])); rec(x_comi(a, b)); rec(x_fcmov(a, b));
   }
   double nan = g_a[0] / g_a[0];
-  rec(x_comi(nan, 1.0)); rec(x_cmp(nan, 1.0, 1)); rec(x_fxam(nan));
+  rec(x_comi(nan, 1.0)); rec(x_fcmov(nan, 1.0)); rec(x_fcmov(1.0, nan)); rec(x_cmp(nan, 1.0, 1)); rec(x_fxam(nan));
   for (int i = 0; i < NA; i++) {
     double a = g_a[i];
     x_sqrt(o, a < 0 ? -a : a); recd(o[0]);

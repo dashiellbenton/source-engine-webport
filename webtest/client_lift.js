@@ -695,9 +695,10 @@ Module.p2client = (function () {
     report.culledStaticProps = function () { return [-4, -5, -6].map(function (k) { return call(k, scratch); }); }; // frustum, fade, occlusion
     report.brushModels = function () { return call(-7, scratch); }; // brush models drawn through DrawBrushModelArray
     var stack = function (n) { return rt.r32((regs.esp.value >>> 0) + n) >>> 0; };
+    // tests: report.listLog = [] records each create, AddRef and Release (site, list, refcount after); report.listFrom = {} counts the world lists' AddRef and Release call sites (with report.rvFrom for CreateWorldList, slot 11)
     var listVt = rt.r32(rt.iface('IWorldRenderList', {
-      0: function () { return listCall(0, rt.r32(stack(4) + 4)) | 0; },
-      1: function () { return listCall(1, rt.r32(stack(4) + 4)) | 0; },
+      0: function () { if (report.listFrom) { var fk = 'addref@' + ((stack(0) - base) >>> 0).toString(16); report.listFrom[fk] = (report.listFrom[fk] || 0) + 1; } var lp = rt.r32(stack(4) + 4), rc = listCall(0, lp) | 0; if (report.listLog && report.listLog.length < 5000) report.listLog.push(['a', ((stack(0) - base) >>> 0).toString(16), lp, rc]); return rc; },
+      1: function () { if (report.listFrom) { var fk = 'release@' + ((stack(0) - base) >>> 0).toString(16); report.listFrom[fk] = (report.listFrom[fk] || 0) + 1; } var lp = rt.r32(stack(4) + 4), rc = listCall(1, lp) | 0; if (report.listLog && report.listLog.length < 5000) report.listLog.push(['r', ((stack(0) - base) >>> 0).toString(16), lp, rc]); return rc; },
     })) >>> 0;
     var proxyVts = function () { var set = new Set([listVt]); Object.keys(vtables).forEach(function (k) { set.add(vtables[k] >>> 0); }); return set; };
     var slots = {};
@@ -711,6 +712,7 @@ Module.p2client = (function () {
           rt.w32(scratch + 4 + n * 4, v);
         }
         report.renderViewCalls = report.renderViewCalls || {}; report.renderViewCalls[k] = (report.renderViewCalls[k] || 0) + 1;
+        if (report.watchView) { var wr = rt.r32(report.watchView + 4) | 0; if (wr !== report.watchLast && report.watchLog.length < 400) { report.watchLog.push(k + '@' + ((stack(0) - base) >>> 0).toString(16) + ':' + wr); report.watchLast = wr; } } // tests: a view's refcount at each render call (report.watchNext)
         if (report.rvFrom) { var fk = k + '@' + ((stack(0) - base) >>> 0).toString(16); report.rvFrom[fk] = (report.rvFrom[fk] || 0) + 1; } // tests: report.rvFrom = {} records each slot's call sites
         if (k === 39 || k === 51) report.quadIdx = 0;
         if (k === 39 || k === 51) { report.pushTargets = report.pushTargets || {}; var key = [stack(first + 8), stack(first + 12)].map(function (x) { return (x >>> 0).toString(16); }).join('/'); report.pushTargets[key] = (report.pushTargets[key] || 0) + 1; } // clear flags / render target, for tests
@@ -725,6 +727,8 @@ Module.p2client = (function () {
         if (k === 12) { var li = stack(first + 4); report.leafCounts = report.leafCounts || []; if (report.leafCounts.length > 50) report.leafCounts.shift(); report.leafCounts.push(rt.r32(li + 4) | 0); report.lastLeafInfo = li; if (rt.u8[li + 8]) report.waterLists = (report.waterLists || 0) + 1; } // tests: leaves per world list
         if (k === 5 || k === 30) { rt.retF(v0); return undefined; }
         if (sret) { var out = rt.r32(scratch); regs.esp.value = (regs.esp.value + 4) | 0; return out; }
+        if (k === 11 && v0 && report.listLog && report.listLog.length < 5000) report.listLog.push(['c', ((stack(0) - base) >>> 0).toString(16), v0 >>> 0, regs.ebx.value >>> 0, ((rt.r32((regs.ebp.value >>> 0) + 4) - base) >>> 0).toString(16) + '<' + ((rt.r32((rt.r32(regs.ebp.value >>> 0) >>> 0) + 4) - base) >>> 0).toString(16) + '<' + ((rt.r32((rt.r32(rt.r32(regs.ebp.value >>> 0) >>> 0) >>> 0) + 4) - base) >>> 0).toString(16)]);
+        if (k === 11 && v0 && report.watchNext) { report.watchNext = 0; report.watchView = regs.ebx.value >>> 0; report.watchLog = []; report.watchLast = -1; }
         if (k === 11 && v0) {
           var w = lists.get(v0 >>> 0);
           if (!w) { w = rt.malloc(8); rt.w32(w, listVt); rt.w32(w + 4, v0 >>> 0); lists.set(v0 >>> 0, w); }
