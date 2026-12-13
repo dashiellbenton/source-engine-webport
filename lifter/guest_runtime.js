@@ -308,6 +308,11 @@ LIBC.strtol = () => { const [v, n] = numPrefix(arg(0), /^\s*([-+]?\d+)/); if (ar
 const retF = (v) => { e.g_ftop.value = (e.g_ftop.value + 7) & 7; dv.setFloat64(ctx.x87Base + e.g_ftop.value * 8, v, true); };
 const F64 = (n) => dv.getFloat64(e.g_esp.value + 4 + n * 8, true), F32 = (n) => dv.getFloat32(e.g_esp.value + 4 + n * 4, true);
 for (const [n, f] of Object.entries({ sin: Math.sin, cos: Math.cos, tan: Math.tan, exp: Math.exp })) LIBC[n] = () => { retF(f(F64(0))); };
+// vstdlib's thread pools: the port has no worker threads. A stand-in pool whose Start (IThreadPool slot 23) succeeds; every other slot
+// answers 0. Portal 2's paint blob renderer (client Blobulator) makes one per level and calls Start on it unconditionally (it was a null
+// pool, so every frame with paint threw); with r_paintblob_max_number_of_threads 1 (webtest/client_lift.js) it never queues a job on it.
+LIBC.CreateNewThreadPool = () => iface('IThreadPool', { 23: () => 1 });
+LIBC.DestroyThreadPool = () => 0;
 LIBC.pow = () => { retF(Math.pow(F64(0), F64(1))); };
 for (const [n, f] of Object.entries({ sinf: Math.sin, cosf: Math.cos, tanf: Math.tan, asinf: Math.asin, acosf: Math.acos, atanf: Math.atan, expf: Math.exp, logf: Math.log, floorf: Math.floor, cbrtf: Math.cbrt })) LIBC[n] = () => { retF(f(F32(0))); };
 LIBC.powf = () => { retF(Math.pow(F32(0), F32(1))); };
