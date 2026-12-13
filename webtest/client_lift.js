@@ -56,7 +56,7 @@ Module.p2client = (function () {
                 // objects proxied before; anything else unwrapped is taken to be an IMaterialVar, the one class that crosses unwrapped on purpose.
                 if (!s && a < 0x100000) { var self0 = rt.r32((regs.esp.value >>> 0) + 4); if (self0) s = rawCall(rt.r32(self0), a); }
                 if (!s) throw new Error('call to an address that is not a function: 0x' + a.toString(16) + ' from image+0x' + (rt.r32(regs.esp.value) - base).toString(16));
-                if (clientLog && espWord) rt.w32(espWord, regs.esp.value >>> 0);
+                if (espWord) rt.w32(espWord, regs.esp.value >>> 0); // ?clientwatch: the stack watcher reads it
                 // A blocked page can't be asked anything, so with ?clientlog it reports to the test server as it goes.
                 if (clientLog && watchdogFrom && !/^(powf?|sinf?|cosf?|atan2?f?|sqrtf?|ceilf?|floorf?|malloc|free|realloc|memcpy|memset|memmove|strlen|strcmp|strcpy|strncpy|strcasecmp|strncasecmp|strncmp|strchr|strstr|__cxa_guard_acquire|__cxa_guard_release|__cxa_atexit|IMemAlloc.*)$/.test(s.name) && (beaconCount++ < 4000 || performance.now() - lastBeacon > 500)) { lastBeacon = performance.now(); var bx = new XMLHttpRequest(); bx.open('POST', '/log', false); bx.send('client t=' + (lastBeacon / 1000 | 0) + ' stub=' + s.name + ' ret=' + (rt.r32(regs.esp.value >>> 0) - base).toString(16) + ' vgui=' + report.vguiCalls + ' file=' + ((report.files || []).slice(-1)[0] || '')); }
                 // Startup runs on the main thread: a loop in it would hang the page with nothing to read, so stop it with its location instead.
@@ -146,8 +146,9 @@ Module.p2client = (function () {
   var espWord = 0, entryWord = 0, zeroWords = '', lastStubName = '', fastStubs = null, activeCell = 0, splitCells = {};
   function stackWatcher(ready) {
     espWord = rt.malloc(4);
-    // Also finds the frame of the hash bucket walk at 0x1123ee0 (its saved ebp has a return address above it) and follows that bucket's list from pFirstUncommitted (+0x3c) to pFirst (+0x38).
-    var src = 'onmessage=function(e){var d=e.data,dv=new DataView(d.memory.buffer),r=function(a){return dv.getUint32(a,true)>>>0;},h=function(v){return v.toString(16);};postMessage("ready");setInterval(function(){var esp=r(d.espWord),out=[];for(var a=esp-0x2000;a<esp+0x400;a+=4){var v=r(a)-d.base;if(v>=0x400000&&v<d.size)out.push(h(a-esp)+":"+h(v));}var info="";for(var p=esp;p<esp+0x800;p+=4){var eb=r(p);if(eb>esp&&eb<esp+0x4000&&r(eb+4)-d.base>0x400000&&r(eb+4)-d.base<d.size){var bk=r(eb-0x28),hops=[],n=r(bk+0x3c);for(var k=0;k<12&&n;k++){var el=r(n);hops.push(h(n)+">"+h(el)+"#"+h(el?r(el):0));n=r(n+4);}info="ebp="+h(eb)+" ret="+h(r(eb+4)-d.base)+" this="+h(r(eb+0xc))+" bucket="+h(bk)+" first="+h(r(bk+0x38))+" uncommitted="+h(r(bk+0x3c))+" lock="+h(r(bk+0x40))+" chain="+hops.join(",");break;}}var t=d.base+0x1e33260,bad=[];for(var bi=0;bi<2048&&bad.length<4;bi++){var bb=t+0x38+bi*16,f=r(bb),u=r(bb+4),n=u,steps=0,hops=[];while(n&&n!==f&&steps<200){if(hops.length<6)hops.push(h(n)+">"+h(r(n+4)));n=r(n+4);steps++;}if(n!==f)bad.push("b"+bi+" first="+h(f)+" unc="+h(u)+" lock="+h(r(bb+8))+" end="+h(n)+" steps="+steps+" "+hops.join(","));}info+=" table: "+(bad.join(" ; ")||"all buckets ok");var x=new XMLHttpRequest();x.open("POST",d.origin+"/log",false);var fe=r(d.entryWord+4),args=[];for(var q=0;q<5;q++)args.push(h(r(fe+q*4)-(q?0:d.base)));var sp=r(fe+0x5c),str="";for(var q=0;q<60&&dv.getUint8(sp+q);q++)str+=String.fromCharCode(dv.getUint8(sp+q));x.send("stack fn="+h(r(d.entryWord)-d.base)+" findCaller="+h(r(fe+0x50)-d.base)+" table="+h(r(fe+0x58))+" str="+str+" ret,args="+args.join(",")+" esp="+h(esp)+" "+info+" | "+out.slice(-12).join(" "));},15000);};';
+    // Every 5 s: the lifted function last entered and the words around its esp (with ?clientlog; else the last stub-call esp) (below it: frames entered since, still live) that point into client.so (return addresses among them), from a worker, so
+    // a blocked page still reports where it is (?clientwatch).
+    var src = 'onmessage=function(e){var d=e.data,dv=new DataView(d.memory.buffer),r=function(a){return dv.getUint32(a,true)>>>0;},h=function(v){return v.toString(16);};postMessage("ready");setInterval(function(){var esp=d.entryWord?r(d.entryWord+4):r(d.espWord),out=[];for(var a=esp-0x6000;a<esp+0x1000;a+=4){var v=r(a)-d.base;if(v>=0x400000&&v<d.size)out.push(h(a-esp+0x6000)+":"+h(v));}var x=new XMLHttpRequest();x.open("POST",d.origin+"/log",false);x.send("stack fn="+(d.entryWord?h(r(d.entryWord)-d.base):"?")+" esp="+h(esp)+" (offsets from esp-0x6000) | "+out.join(" "));},5000);};';
     var w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
     // The worker can only start while this thread is free, so startup waits for it.
     w.onmessage = function () { w.onmessage = null; ready(); };
@@ -844,6 +845,13 @@ Module.p2client = (function () {
     if (slot === 5) {
       try { var cls = rt.strAlloc('CPortalGameRules'); rt.call(base + 0x812500, 0, 0, 0, cls, cls); report.gameRules = (rt.r32(base + 0x195b430) >>> 0).toString(16); }
       catch (err) { regs.esp.value = sp; regs.ftop.value = ftop; report.gameRules = String(err && err.message || err).slice(0, 200); }
+      // The paint blob renderer works on the main thread: the port has no worker pool (lifter/guest_runtime.js CreateNewThreadPool), and
+      // jobs queued on the stand-in are worker loops that never finish, so the renderer waited forever. Set each level: at startup the
+      // client's variables aren't visible to the console yet (config.cfg's r_paintblob lines are unknown commands there). Configs run
+      // later can set it back to 4, so the ConVar also gets a maximum of 1 (m_bHasMax +0x3c, m_fMaxVal +0x40), which every set clamps to.
+      var pbVar = rt.r32(base + 0x1a0fa9c);
+      if (pbVar) { rt.w32(pbVar + 0x3c, 1); HEAPF32[(pbVar + 0x40) >> 2] = 1; }
+      var pb = stringToNewUTF8('r_paintblob_max_number_of_threads 1'); resolveGlobalSymbol('p2_cmd').sym(pb); _free(pb);
     }
     try {
       if (slot === 26 || slot === 6) runStringCallbacks();

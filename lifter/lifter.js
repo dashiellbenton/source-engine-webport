@@ -17,7 +17,7 @@ const str = (s) => { const b = [...new TextEncoder().encode(s)]; return [...uleb
 const I32 = 0x7f, I64 = 0x7e, F32 = 0x7d, F64 = 0x7c, V128 = 0x7b;
 const OP = {
   block: 0x02, loop: 0x03, if: 0x04, else: 0x05, end: 0x0b, br: 0x0c, br_if: 0x0d, br_table: 0x0e, ret: 0x0f, call: 0x10,
-  call_indirect: 0x11, drop: 0x1a, select: 0x1b, lget: 0x20, lset: 0x21, ltee: 0x22, gget: 0x23, gset: 0x24,
+  call_indirect: 0x11, return_call: 0x12, return_call_indirect: 0x13, drop: 0x1a, select: 0x1b, lget: 0x20, lset: 0x21, ltee: 0x22, gget: 0x23, gset: 0x24,
   i32load: 0x28, i64load: 0x29, f32load: 0x2a, f64load: 0x2b, i32load8u: 0x2d, i32load8s: 0x2c, i32load16s: 0x2e, i32load16u: 0x2f,
   i32store: 0x36, i64store: 0x37, f32store: 0x38, f64store: 0x39, i32store8: 0x3a, i32store16: 0x3b,
   i32const: 0x41, i64const: 0x42, f32const: 0x43, f64const: 0x44,
@@ -59,7 +59,7 @@ const xmmIndex = (r) => r - Register.XMM0;
 
 const IMPORT_UNIMPL = 0, IMPORT_UNRESOLVED = 1, IMPORT_MATH = 2, IMPORT_FLD80 = 3, IMPORT_FST80 = 4; // math(op, x, y) for FSIN and friends
 const N_IMPORTS = 5;
-const MATH = { sin: 0, cos: 1, tan: 2, atan2: 3, yl2x: 4, f2xm1: 5, scale: 6, prem: 7, rdtsc: 100, fxam: 101 };
+const MATH = { sin: 0, cos: 1, tan: 2, atan2: 3, yl2x: 4, f2xm1: 5, scale: 6, prem: 7, rdtsc: 100, fxam: 101, pause: 102 };
 
 // x87 register file lives in guest memory at a fixed scratch address, one f64 per slot.
 const X87_BASE = 0x1000;
@@ -822,7 +822,10 @@ class FnLifter {
     const M = Mnemonic, m = i.mnemonic;
     for (let n = 0; n < i.opCount; n++) if (this.opKind(i, n) === OpKind.Register && this.opReg(i, n) >= Register.MM0 && this.opReg(i, n) <= Register.MM7) throw new Unsupported('MMX ' + Mnemonic[m]);
     switch (m) {
-      case M.Nop: case M.Pause: case M.Wait: case M.Fnclex: case M.Fninit: return;
+      // pause marks a spin-wait. The port has one thread, so a spin that doesn't end at once waits on work nothing will do: the host
+      // (hostMath) throws once one address has spun for 10 s, so the page reports where instead of hanging.
+      case M.Pause: this.mathc(MATH.pause, () => this.e(OP.f64const, ...f64bytes(this.addr >>> 0))); this.e(OP.drop); return;
+      case M.Nop: case M.Wait: case M.Fnclex: case M.Fninit: return;
       case M.Cld: this.i32c(0); return this.gs(G.df);
       case M.Std: this.i32c(1); return this.gs(G.df);
       case M.Mov:
@@ -1025,7 +1028,8 @@ class FnLifter {
   callTail(target) {
     const idx = this.m.funcIndex.get(target);
     this.flush();
-    if (idx !== undefined) this.e(OP.call, ...uleb(idx));
+    if (idx !== undefined && this.m.tailCalls) this.e(OP.return_call, ...uleb(idx)); // the guest's frame is replaced, so loops through split pieces don't grow the wasm stack
+    else if (idx !== undefined) this.e(OP.call, ...uleb(idx));
     else { this.i32c(target); this.e(OP.call, ...uleb(IMPORT_UNRESOLVED)); }
   }
   lift() {
@@ -1083,7 +1087,7 @@ class FnLifter {
             if (l === undefined) continue;
             this.lg(t); this.i32c(tgt); this.op('i32eq'); this.e(OP.if, 0x40); this.i32c(l); this.ls(this.pc); this.e(OP.br, ...uleb(depth + 1)); this.e(OP.end);
           }
-          this.callDynamic(() => this.lg(t)); this.e(OP.ret);
+          if (this.m.tailCalls) { this.flush(); this.lg(t); this.e(OP.return_call, ...uleb(this.m.dispatchIndex)); } else { this.callDynamic(() => this.lg(t)); this.e(OP.ret); }
         } else if (i.mnemonic === Mnemonic.Ret) {
           const adj = i.opCount ? Number(i.immediate(0)) : 0;
           this.gg(G.esp); this.i32c(4 + adj); this.op('i32add'); this.gs(G.esp); this.flush(); this.e(OP.ret);
@@ -1137,6 +1141,8 @@ function MemorySize_bytes(ms) {
   return 4;
 }
 const f32bytes = (v) => [...new Uint8Array(new Float32Array([v]).buffer)];
+// Whether this engine runs wasm tail calls (return_call): Chrome 112, Firefox 121, Safari 18.2, Node 20.
+const TAIL_CALLS = typeof WebAssembly !== 'undefined' && WebAssembly.validate(new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, 1, 4, 1, 0x60, 0, 0, 3, 2, 1, 0, 10, 6, 1, 4, 0, 0x12, 0, 0x0b]));
 const f64bytes = (v) => [...new Uint8Array(new Float64Array([v]).buffer)];
 function sleb64(v) { const o = []; v = BigInt.asIntN(64, v); for (;;) { const b = Number(v & 0x7fn); v >>= 7n; if ((v === 0n && !(b & 0x40)) || (v === -1n && (b & 0x40))) { o.push(b); return o; } o.push(b | 0x80); } }
 
@@ -1182,6 +1188,10 @@ class Module {
     this.entryWord = opts.entryWord || 0;
     this.storeWatch = opts.storeWatch || 0; // debug: see the store in set()
     this.sharedRegs = !!opts.sharedRegs;
+    // Jumps to another lifted function (tail jumps, and jumps into pieces of a function split at jump-table targets) as wasm tail calls
+    // where the engine has them: as call + return, a loop running through two pieces grew the wasm stack by a frame each turn until
+    // "Maximum call stack size exceeded" (Portal 2's paint blob mesher at client 0x10426e8 on sp_a4_finale4).
+    this.tailCalls = opts.tailCalls !== undefined ? !!opts.tailCalls : TAIL_CALLS;
     this.checkSaved = !!opts.checkSaved;
     this.funcIndex = new Map();
     this.lo = functions.reduce((m, f) => Math.min(m, f[0]), Infinity);
@@ -1252,6 +1262,10 @@ class Module {
     code.push(...uleb(f.length)); pushAll(code, f);
     for (const b of bodies) { code.push(...uleb(b.length)); pushAll(code, b); }
     sec(10, code);
+    // name section: each lifted function as its guest address (x<hex>), so stack traces in errors say where in the guest they are
+    const nm = [...uleb(n + 1), ...uleb(this.dispatchIndex), ...str('dispatch')];
+    this.functions.forEach(([a], k) => { nm.push(...uleb(N_IMPORTS + 1 + k), ...str('x' + (a >>> 0).toString(16))); });
+    sec(0, [...str('name'), 1, ...uleb(nm.length), ...nm]);
     return { wasm: Uint8Array.from(out), stats, gapNames: this.gapNames, gaps: this.gaps };
   }
   // dispatch(addr): a table at lookupBase with one u32 per code byte, tableIndex+1 at function starts. Built by the loader.
@@ -1260,7 +1274,7 @@ class Module {
     e(OP.lget, 0, OP.i32const, ...sleb(this.lo), OP.i32sub, OP.ltee, 1, OP.i32const, ...sleb(this.span), OP.i32ltu, OP.if, 0x40);
     e(OP.lget, 1, OP.i32const, 2, OP.i32shl, OP.i32load, ...memarg(), ...[]);
     c.length -= 2; c.push(2, ...uleb(this.lookupBase)); // align 2, offset lookupBase
-    e(OP.ltee, 1, OP.if, 0x40, OP.lget, 1, OP.i32const, 1, OP.i32sub, OP.call_indirect, 0, 0, OP.ret, OP.end);
+    e(OP.ltee, 1, OP.if, 0x40, OP.lget, 1, OP.i32const, 1, OP.i32sub, ...(this.tailCalls ? [OP.return_call_indirect, 0, 0] : [OP.call_indirect, 0, 0, OP.ret]), OP.end);
     e(OP.end, OP.lget, 0, OP.call, ...uleb(IMPORT_UNRESOLVED), OP.end);
     return [1, 1, I32, ...c];
   }
@@ -1274,7 +1288,7 @@ function pushAll(a, b) { for (let i = 0; i < b.length; i += 8192) a.push.apply(a
 
 // Host side of the math, fld80 and fst80 imports.
 function hostMath(memory) {
-  const view = () => new DataView(memory.buffer);
+  const view = () => new DataView(memory.buffer), spin = { at: -1, from: 0, last: 0 };
   return {
     math(op, x, y) {
       switch (op) {
@@ -1287,6 +1301,13 @@ function hostMath(memory) {
         case MATH.scale: return x * Math.pow(2, Math.trunc(y));
         case MATH.prem: return x % y;
         case MATH.rdtsc: return Math.floor(performance.now() * 1e6);
+        case MATH.pause: {
+          const now = performance.now();
+          if (x !== spin.at || now - spin.last > 1000) { spin.at = x; spin.from = now; }
+          spin.last = now;
+          if (now - spin.from > 10000) { spin.at = -1; throw new Error('spin-wait at 0x' + x.toString(16) + ' never ended (no other thread to finish the work)'); }
+          return 0;
+        }
         case MATH.fxam: {
           const sign = y < 0 ? 0x200 : 0;
           if (x !== x) return sign | 0x100;
