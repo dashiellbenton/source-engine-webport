@@ -527,7 +527,10 @@ static int LiftedServer_Trace(int op, void *a, unsigned int mask, void *b)
 			// the brushes: the arrival elevator's floor is at 703.53 where its brush top is 704, so on the brush the player stood inside the
 			// floor, every trace started solid, it had no ground entity and the elevator left without it. The brush trace stays for the
 			// surface (friction and sounds); its geometry is replaced.
-			vcollide_t *vc = in[8] == SOLID_VPHYSICS ? CM_GetVCollide(inlineIndex) : NULL;
+			// Line traces stay on the brushes, as the engine's ClipRayToVPhysics ("use the regular code for raytraces against brushes"):
+			// the hull trace ignores contents, so a playerclip func_brush stopped portal shots (sp_a4_finale1's backstop2, 0x8030000,
+			// stood in front of the funnel wall and every blue shot fizzled on it).
+			vcollide_t *vc = in[8] == SOLID_VPHYSICS && !ray.m_IsRay ? CM_GetVCollide(inlineIndex) : NULL;
 			if (vc && vc->solidCount)
 			{
 				trace_t brush, t;

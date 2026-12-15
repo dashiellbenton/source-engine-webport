@@ -35,11 +35,24 @@ await run('host_framerate ' + (1 / 60));
 await run('changelevel ' + demo.map);
 console.log(`replaying ${cmds.length} commands (${(cmds.length / 60).toFixed(0)} s at 60 ticks/s)`);
 let done = 0, stuck = 0;
+// The demos never kill the player: a death on the web is a bug. The replay stops there and the game is paused before the death
+// reloads the save, so the page (and tools/p2/live) still shows where and how it happened.
+const deathProbe = `(() => { if (!globalThis.__t) return null; const rt = __t.srv().rt, p = __t.splayer(); if (!p) return null;
+  return rt.r32(p + __t.sfield('CBaseEntity', 'm_iHealth')) | 0; })()`;
 while (true) {
-  await sleep(2000);
-  const i = await evaluate('Module.p2replay.i');
-  if (i >= cmds.length) break;
-  stuck = i === done ? stuck + 2 : 0; done = i;
+  await sleep(500);
+  // the page's list: tools that stop the replay early (logs/tools/stopat.sh) shorten it there
+  const [i, n] = await evaluate('[Module.p2replay.i, Module.p2replay.cmds.length]');
+  if (i >= Math.min(n, cmds.length)) break;
+  const hp = await evaluate(deathProbe).catch(() => null);
+  if (hp !== null && hp <= 0 && i > 0) {
+    await run('setpause');
+    await evaluate(`(Module.p2replay.cmds.length = Module.p2replay.i, 1)`);
+    const at = await evaluate('__t.sorigin().map((x) => Math.round(x)).join(", ")');
+    console.log(`PLAYER DIED at command ${i} (web ${at}); replay stopped, game paused`);
+    break;
+  }
+  stuck = i === done ? stuck + 0.5 : 0; done = i;
   if (stuck >= 120) { console.log(`replay stopped advancing at command ${i}`); break; }
 }
 const log = JSON.parse(await evaluate('JSON.stringify(Module.p2replay.log)'));

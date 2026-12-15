@@ -586,3 +586,92 @@ function guestStackWords(rt, esp, base, size) {
   }
   return out.join(' ');
 }
+
+// World paint (Portal 2's gels), the engine's paint maps: HasPaintmap, SpherePaintSurface, SphereTracePaintSurface, RemoveAllPaint,
+// PaintAllSurfaces and RemovePaint on IVEngineServer (slots 129-134). The fork has no paint storage, so these were soft stubs:
+// HasPaintmap answered no and every trace came back empty, which the game reads as unpainted (power 4). Placing a portal on a
+// surface made portalable with white gel failed (sp_a4_finale1: the shots onto the painted crusher wall fizzled, the player
+// never fell through the orange portal and the replay stalled). Powers: 0 bounce, 1 reflect, 2 speed, 3 portal, 4 none (erase).
+// The real engine keeps a texel grid per surface at lightmap resolution. Here each model keeps the spheres painted on it, in the
+// model's own space (the game passes model-local points), in 32-unit cells; a newer sphere that covers an older one drops it.
+// A trace samples a disc of points across the surface (perpendicular to the given direction) and answers the power of the newest
+// sphere over each painted point, which the game counts per power (server.so 0x52a890) like the engine's texels.
+// Not done: drawing the paint (the client's paint maps), paint on the client side, and saving paint with a save game (RLE slots).
+Module.p2paintStore = Module.p2paintStore || { models: new Map(), base: 4, seq: 0, entities: 0, has: false };
+Module.p2paint = function (rt, argAt, entitiesString) {
+  var store = Module.p2paintStore, CELL = 32;
+  var f32 = function (u) { var b = new DataView(new ArrayBuffer(4)); b.setUint32(0, u >>> 0, true); return b.getFloat32(0, true); };
+  var vec = function (p) { return [rt.dv.getFloat32(p, true), rt.dv.getFloat32(p + 4, true), rt.dv.getFloat32(p + 8, true)]; };
+  var key = function (x, y, z) { return x + ',' + y + ',' + z; };
+  var cellsOf = function (c, r, fn) {
+    var lo = c.map(function (v) { return Math.floor((v - r) / CELL); }), hi = c.map(function (v) { return Math.floor((v + r) / CELL); });
+    for (var x = lo[0]; x <= hi[0]; x++) for (var y = lo[1]; y <= hi[1]; y++) for (var z = lo[2]; z <= hi[2]; z++) fn(key(x, y, z));
+  };
+  var powerAt = function (cells, p) {
+    var list = cells && cells.get(key(Math.floor(p[0] / CELL), Math.floor(p[1] / CELL), Math.floor(p[2] / CELL))), best = null;
+    if (list) for (var i = 0; i < list.length; i++) {
+      var s = list[i], dx = p[0] - s.c[0], dy = p[1] - s.c[1], dz = p[2] - s.c[2];
+      if (dx * dx + dy * dy + dz * dz <= s.r * s.r && (!best || s.seq > best.seq)) best = s;
+    }
+    return best ? best.power : store.base;
+  };
+  // The level's paint maps exist when worldspawn says "paintinmap" "1", as engine.so reads it. Checked again on every level change,
+  // keyed by the map's name: keyed by the entity string's address, a level change could reuse the address, and the replays (which
+  // start on sp_a1_intro1, no paint, then change level) kept "no paint maps" into sp_a4_finale1, where every gel splat was dropped.
+  // A new level also starts unpainted: paint is per level, and the old level's models are gone.
+  var hasPaintmap = function () {
+    var map = (Module.p2move && Module.p2move.server && Module.p2move.server.map) || '';
+    if (map !== store.map) {
+      var ents = entitiesString() >>> 0, head = '';
+      if (ents) { var end = ents; while (end < ents + 4096 && rt.u8[end]) end++; head = new TextDecoder().decode(rt.u8.slice(ents, end)); }
+      store.map = map; store.has = /"paintinmap"\s+"1"/.test(head); store.models.clear(); store.base = 4;
+    }
+    return store.has ? 1 : 0;
+  };
+  return {
+    HasPaintmap: hasPaintmap,
+    SpherePaintSurface: function () {
+      var model = argAt(0) >>> 0, c = vec(argAt(1) >>> 0), power = argAt(2) & 0xff, r = f32(argAt(3));
+      if (!hasPaintmap() || !(r > 0)) return 0;
+      var cells = store.models.get(model);
+      if (!cells) store.models.set(model, cells = new Map());
+      var s = { c: c, r: r, power: power, seq: ++store.seq };
+      cellsOf(c, r, function (k) {
+        var list = cells.get(k) || [];
+        list = list.filter(function (o) { var d = Math.hypot(o.c[0] - c[0], o.c[1] - c[1], o.c[2] - c[2]); return d + o.r > r; });
+        list.push(s); cells.set(k, list);
+      });
+      return 1;
+    },
+    SphereTracePaintSurface: function () {
+      var model = argAt(0) >>> 0, c = vec(argAt(1) >>> 0), d = vec(argAt(2) >>> 0), r = f32(argAt(3)), out = argAt(4) >>> 0;
+      if (!out || !hasPaintmap()) return undefined;
+      var cells = store.models.get(model);
+      if (!cells && store.base === 4) return undefined;
+      // A basis across the surface: u and v perpendicular to d
+      var len = Math.hypot(d[0], d[1], d[2]) || 1; d = d.map(function (x) { return x / len; });
+      var a = Math.abs(d[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0];
+      var u = [d[1] * a[2] - d[2] * a[1], d[2] * a[0] - d[0] * a[2], d[0] * a[1] - d[1] * a[0]], ul = Math.hypot(u[0], u[1], u[2]);
+      u = u.map(function (x) { return x / ul; });
+      var v = [d[1] * u[2] - d[2] * u[1], d[2] * u[0] - d[0] * u[2], d[0] * u[1] - d[1] * u[0]];
+      var found = [], N = 3;
+      for (var i = -N; i <= N; i++) for (var j = -N; j <= N; j++) {
+        if (i * i + j * j > N * N) continue;
+        var s = r * i / N, t = r * j / N, p = [c[0] + u[0] * s + v[0] * t, c[1] + u[1] * s + v[1] * t, c[2] + u[2] * s + v[2] * t];
+        var pw = powerAt(cells, p);
+        if (pw !== 4) found.push(pw);
+      }
+      if (!found.length) return undefined;
+      // CUtlVector<unsigned char>: memory +0, allocation count +4, grow size +8, size +12, elements +16. The game frees it with its allocator.
+      var mem = rt.r32(out) >>> 0, alloc = rt.r32(out + 4) | 0, size = rt.r32(out + 12) | 0, need = size + found.length;
+      if (alloc < 0) return undefined; // external memory: leave it
+      if (alloc < need) { mem = mem ? rt.realloc(mem, need) >>> 0 : rt.malloc(need) >>> 0; rt.w32(out, mem); rt.w32(out + 4, need); }
+      for (var k = 0; k < found.length; k++) rt.u8[mem + size + k] = found[k];
+      rt.w32(out + 12, need); rt.w32(out + 16, mem);
+      return undefined;
+    },
+    RemoveAllPaint: function () { store.models.clear(); store.base = 4; return undefined; },
+    PaintAllSurfaces: function () { store.models.clear(); store.base = argAt(0) & 0xff; return undefined; },
+    RemovePaint: function () { store.models.delete(argAt(0) >>> 0); return undefined; },
+  };
+};

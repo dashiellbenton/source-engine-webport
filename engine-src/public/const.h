@@ -431,7 +431,7 @@ enum Collision_Group_t
 #define MAX_AREA_PORTAL_STATE_BYTES 24
 
 // user message max payload size (note, this value is used by the engine, so MODs cannot change it)
-#define MAX_USER_MSG_DATA 255
+#define MAX_USER_MSG_DATA 511 // Portal 2's engine: 9 bits of bytes. At 255 its server's PaintWorld messages (256 bytes) were refused and the client never drew gel
 #define MAX_ENTITY_MSG_DATA 255
 
 #define SOURCE_MT

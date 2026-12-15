@@ -1,0 +1,120 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Portal 2 port: live</title>
+<style>
+  :root { color-scheme: dark; --bg: #111316; --panel: #1a1d22; --line: #2a2e35; --text: #d8dce2; --dim: #8a919c; --ok: #5cc98a; --warn: #e0b84f; --bad: #e86a5a; --accent: #5aa7e8; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.4 system-ui, sans-serif; height: 100vh; display: grid; grid-template-columns: 1fr 380px; grid-template-rows: 1fr auto; gap: 8px; padding: 8px; }
+  #view { grid-row: 1; background: #000; border-radius: 6px; display: flex; align-items: center; justify-content: center; overflow: hidden; position: relative; min-height: 0; }
+  #view img { max-width: 100%; max-height: 100%; object-fit: contain; }
+  #off { position: absolute; color: var(--dim); }
+  aside { grid-row: 1 / 3; grid-column: 2; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 10px; }
+  h2 { margin: 0 0 6px; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--dim); }
+  .row { display: flex; justify-content: space-between; gap: 8px; font-variant-numeric: tabular-nums; }
+  .row span:first-child { color: var(--dim); }
+  .bar { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; margin: 6px 0; }
+  .bar i { display: block; height: 100%; background: var(--accent); width: 0; }
+  #drift { font-size: 22px; font-weight: 600; }
+  canvas { width: 100%; height: 60px; display: block; }
+  #con { flex: 1; min-height: 0; overflow: auto; font: 11px/1.35 ui-monospace, monospace; white-space: pre-wrap; color: var(--dim); }
+  #status { grid-row: 2; grid-column: 1; max-height: 30vh; overflow: auto; }
+  #status ul { margin: 4px 0 0; padding-left: 18px; }
+  .ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+  label { color: var(--dim); font-size: 12px; }
+  #keys { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
+  #keys b { font: 600 11px ui-monospace, monospace; padding: 3px 6px; border: 1px solid var(--line); border-radius: 4px; color: var(--dim); }
+  #keys b.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+</style></head>
+<body>
+<div id="view"><img id="img" alt=""><div id="off">no test page running (between runs or during a build); it reconnects by itself</div></div>
+<aside>
+  <section>
+    <h2>Replay</h2>
+    <div class="row"><span>map</span><span id="map">–</span></div>
+    <div class="row"><span>command</span><span id="cmd">–</span></div>
+    <div class="bar"><i id="prog"></i></div>
+    <div class="row"><span>server time</span><span id="time">–</span></div>
+  </section>
+  <section>
+    <h2>Input (the demo's keys and mouse, replayed)</h2>
+    <div id="keys"></div>
+    <div class="row"><span>mouse dx, dy</span><span id="mouse">–</span></div>
+  </section>
+  <section>
+    <h2>Web vs desktop (demo)</h2>
+    <div class="row"><span>drift</span><span id="drift">–</span></div>
+    <div class="row"><span>web</span><span id="web">–</span></div>
+    <div class="row"><span>desktop</span><span id="desk">–</span></div>
+    <div class="row"><span>yaw web / desk</span><span id="yaw">–</span></div>
+    <canvas id="spark" width="356" height="60"></canvas>
+  </section>
+  <section style="flex:1;display:flex;flex-direction:column;min-height:0">
+    <h2>Console</h2>
+    <div id="con"></div>
+  </section>
+  <section><label><input type="checkbox" id="pause"> pause view</label> · <label>fps <select id="fps"><option>2</option><option selected>4</option><option>8</option></select></label></section>
+</aside>
+<section id="status"><h2>Status</h2><div id="st">–</div></section>
+<script>
+const $ = (id) => document.getElementById(id), hist = [];
+// IN_* bits (in_buttons.h): the demo's recorded buttons
+const KEYS = [['W', 8], ['A', 512], ['S', 16], ['D', 1024], ['Jump', 2], ['Crouch', 4], ['Use', 32], ['Blue (M1)', 1], ['Orange (M2)', 2048]];
+$('keys') || 0;
+const fmt = (v) => v ? v.map((x) => Math.round(x)).join(', ') : '–';
+let lastFrame = 0;
+function frame() {
+  if ($('pause').checked) return setTimeout(frame, 500);
+  const t0 = performance.now(), img = new Image();
+  img.onload = () => { $('img').src = img.src; $('off').style.display = 'none'; next(t0); };
+  img.onerror = () => { $('off').style.display = ''; setTimeout(frame, 2000); };
+  img.src = '/frame?t=' + Date.now();
+}
+function next(t0) { const want = 1000 / +$('fps').value; setTimeout(() => { URL.revokeObjectURL && 0; frame(); }, Math.max(0, want - (performance.now() - t0))); }
+async function state() {
+  try {
+    const s = await (await fetch('/state?n=40')).json();
+    if (s.offline) throw 0;
+    $('map').textContent = s.map || '–';
+    $('cmd').textContent = s.i != null ? s.i + ' / ' + s.n : '–';
+    $('prog').style.width = s.n ? (100 * s.i / s.n) + '%' : 0;
+    $('time').textContent = s.curtime != null ? s.curtime + ' s' : '–';
+    $('keys').innerHTML = ''; for (const [k, bit] of KEYS) { const b = document.createElement('b'); b.textContent = k; if (s.buttons & bit) b.className = 'on'; $('keys').append(b); }
+    $('mouse').textContent = s.mouse ? s.mouse.join(', ') : '–';
+    $('web').textContent = fmt(s.web); $('desk').textContent = fmt(s.desk);
+    $('yaw').textContent = (s.ang ? Math.round(s.ang[1]) : '–') + ' / ' + (s.deskAng ? Math.round(s.deskAng[1]) : '–');
+    const d = s.drift, el = $('drift');
+    el.textContent = d != null ? d + ' u' : '–'; el.className = d == null ? '' : d < 16 ? 'ok' : d < 100 ? 'warn' : 'bad';
+    if (d != null && s.i != null) { if (!hist.length || hist[hist.length - 1][0] !== s.i) hist.push([s.i, d]); if (hist.length > 300) hist.shift(); }
+    spark();
+    const con = $('con'), atEnd = con.scrollTop + con.clientHeight >= con.scrollHeight - 4;
+    con.textContent = (s.console || []).join('\n'); if (atEnd) con.scrollTop = con.scrollHeight;
+  } catch (e) { $('map').textContent = 'no test page running (between runs or during a build)'; }
+  setTimeout(state, 1000);
+}
+function spark() {
+  const c = $('spark'), g = c.getContext('2d'); g.clearRect(0, 0, c.width, c.height);
+  if (hist.length < 2) return;
+  const max = Math.max(32, ...hist.map((h) => h[1])), y = (v) => c.height - 2 - (c.height - 4) * Math.min(1, Math.log1p(v) / Math.log1p(max));
+  g.strokeStyle = '#2a2e35'; g.beginPath(); g.moveTo(0, y(16)); g.lineTo(c.width, y(16)); g.stroke();
+  g.strokeStyle = '#5aa7e8'; g.beginPath();
+  hist.forEach((h, k) => { const x = k * c.width / (hist.length - 1); k ? g.lineTo(x, y(h[1])) : g.moveTo(x, y(h[1])); }); g.stroke();
+}
+async function status() {
+  try {
+    const s = await (await fetch('/status')).json(), st = $('st');
+    st.textContent = '';
+    if (!s || !Object.keys(s).length) { st.textContent = 'no logs/live/status.json yet'; }
+    else {
+      const h = document.createElement('div'); h.innerHTML = '<b></b> <span style="color:var(--dim)"></span>';
+      h.children[0].textContent = s.headline || ''; h.children[1].textContent = s.updated ? '(' + s.updated + ')' : ''; st.append(h);
+      for (const [k, list] of [['Now', s.now], ['Done', s.done], ['Next', s.next], ['Known issues', s.issues]]) if (list && list.length) {
+        const t = document.createElement('div'); t.style.marginTop = '6px'; t.style.color = 'var(--dim)'; t.textContent = k; st.append(t);
+        const ul = document.createElement('ul'); for (const x of list) { const li = document.createElement('li'); li.textContent = x; ul.append(li); } st.append(ul);
+      }
+    }
+  } catch (e) {}
+  setTimeout(status, 10000);
+}
+frame(); state(); status();
+</script>
+</body></html>
