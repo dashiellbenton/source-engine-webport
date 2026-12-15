@@ -32,6 +32,8 @@ const run = (c) => evaluate(`(()=>{const f=resolveGlobalSymbol('p2_cmd').sym,p=s
 // One server tick per frame, as on the desktop at high frame rates: at headless frame rates several ticks ran per frame, the player's
 // commands for them were processed together before the world ticked, and two runs of the same demo split at different moments
 await run('host_framerate ' + (1 / 60));
+// PROBE=file.js: test probe evaluated once the replay is set up (it may set Module.p2replay.onCmd); PROBE_OUT=expr: printed at the end
+if (process.env.PROBE) console.log('probe: ' + JSON.stringify(await evaluate(fs.readFileSync(process.env.PROBE, 'utf8'))));
 await run('changelevel ' + demo.map);
 console.log(`replaying ${cmds.length} commands (${(cmds.length / 60).toFixed(0)} s at 60 ticks/s)`);
 let done = 0, stuck = 0;
@@ -55,6 +57,7 @@ while (true) {
   stuck = i === done ? stuck + 0.5 : 0; done = i;
   if (stuck >= 120) { console.log(`replay stopped advancing at command ${i}`); break; }
 }
+if (process.env.PROBE_OUT) console.log('PROBE_OUT ' + JSON.stringify(await evaluate(process.env.PROBE_OUT)));
 const log = JSON.parse(await evaluate('JSON.stringify(Module.p2replay.log)'));
 fs.writeFileSync(file.replace(/\.json$/, '') + '.rawlog.json', JSON.stringify(log)); // [command, tick, origin xyz, angles, velocity xyz, z before]
 console.log('started on server tick ' + demo.cmds[0].tickCount + ', skipped ' + (await evaluate('Module.p2replay.skipped || 0')) + ' commands (page late), ' + (await evaluate('Module.p2replay.idleTicks || 0')) + ' ticks without a recorded command, dropped ' + (await evaluate('Module.p2replay.dropped || 0')));

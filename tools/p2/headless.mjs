@@ -101,6 +101,19 @@ http.createServer(async (req, res) => {
       out = ev.callFrames.map((f) => f.functionName || `(anon ${f.url.split('/').pop()}:${f.location.lineNumber + 1}:${(f.location.columnNumber || 0) + 1})`);
       await cdp0.send('Debugger.resume'); await cdp0.send('Debugger.disable');
     }
+    // /prof?ms=: CPU profile of the page for ms (default 2000), top functions by samples. Works on a page stuck in a loop, where /pause
+    // (the debugger) can't stop it: enabling the debugger recompiles all wasm first
+    else if (u.pathname === '/prof') {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 1000 }); await cdp.send('Profiler.start');
+      await new Promise((r) => setTimeout(r, +u.searchParams.get('ms') || 2000));
+      const { profile } = await cdp.send('Profiler.stop'); await cdp.detach();
+      const byId = new Map(profile.nodes.map((n) => [n.id, n])), parent = new Map(), self = new Map();
+      for (const n of profile.nodes) for (const c of n.children || []) parent.set(c, n.id);
+      for (const id of profile.samples) self.set(id, (self.get(id) || 0) + 1);
+      const name = (n) => (n.callFrame.functionName || '(anon)') + (n.callFrame.url ? ' ' + n.callFrame.url.split('/').pop() + ':' + (n.callFrame.lineNumber + 1) : '');
+      out = [...self.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([id, k]) => { const st = []; for (let x = id; x !== undefined && st.length < 14; x = parent.get(x)) st.push(name(byId.get(x))); return k + ' samples: ' + st.join(' < '); });
+    }
     else if (u.pathname === '/rec') {
       const fsm = await import('node:fs');
       if (u.searchParams.get('stop')) { if (rec) { await rec.cdp.send('Page.stopScreencast'); await rec.cdp.detach(); out = rec.n; rec = null; } else out = 0; }
