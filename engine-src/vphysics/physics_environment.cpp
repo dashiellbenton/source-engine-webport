@@ -674,6 +674,31 @@ public:
 	}
 	void phantom_is_going_to_be_deleted_event(class IVP_Controller_Phantom *controller) {}
 
+	// A trigger's physics object is being destroyed: everything still inside it leaves first. IVP drops a deleted phantom's
+	// intruders without a core_left_volume, and the object's game data is cleared before IVP deletes it, so the game saw an
+	// ObjectEnterTrigger with no ObjectLeaveTrigger to match. Portal 2 rebuilds an excursion funnel's trigger whenever the
+	// funnel's length changes (a portal placed along it): the player's tractor beam count (CPortal_Player +0x1568) then stayed
+	// one too high, the low gravity it sets was never put back, and the player floated away after leaving the funnel
+	// (sp_a4_tb_trust_drop). Called by RemoveTrigger (the game turns the old trigger back into a plain object before destroying it) and DestroyObject,
+	// while the trigger and the intruders still have their game data.
+	void TriggerDestroyed( CPhysicsObject *pTrigger )
+	{
+		IVP_Controller_Phantom *pPhantom = pTrigger->GetObject() ? pTrigger->GetObject()->get_controller_phantom() : NULL;
+		IVP_U_Set_Active<IVP_Core> *pCores = pPhantom ? pPhantom->get_intruding_cores() : NULL;
+		if ( !pCores || !m_pCallback || pPhantom->client_data )	// fluids have their own end events
+			return;
+		CUtlVector<CPhysicsObject *> inside;
+		IVP_U_Set_Enumerator<IVP_Core> it( pCores );
+		while ( IVP_Core *pCore = it.get_next_element( pCores ) )
+		{
+			CPhysicsObject *pObject = pCore->objects.len() ? static_cast<CPhysicsObject *>( pCore->objects.element_at(0)->client_data ) : NULL;
+			if ( pObject && pObject != pTrigger )
+				inside.AddToTail( pObject );
+		}
+		for ( int i = 0; i < inside.Count(); i++ )
+			m_pCallback->ObjectLeaveTrigger( pTrigger, inside[i] );
+	}
+
 	void EventPSI( CPhysicsEnvironment *pEnvironment )
 	{
 		m_pCallback->PostSimulationFrame();
@@ -1624,6 +1649,8 @@ void CPhysicsEnvironment::DestroyObject( IPhysicsObject *pObject )
 	}
 
 	CPhysicsObject *pPhysics = static_cast<CPhysicsObject *>(pObject);
+	// what is inside a destroyed trigger leaves it (CPhysicsListenerCollision::TriggerDestroyed)
+	TriggerRemoved( pPhysics );
 	// add this flag so we can optimize some cases
 	pPhysics->AddCallbackFlags( CALLBACK_MARKED_FOR_DELETE );
 	
@@ -1854,6 +1881,12 @@ bool CPhysicsEnvironment::IsCollisionModelUsed( CPhysCollide *pCollide ) const
 
 
 // manage phantoms
+void CPhysicsEnvironment::TriggerRemoved( CPhysicsObject *pObject )
+{
+	if ( pObject->IsTrigger() && m_pCollisionListener )
+		m_pCollisionListener->TriggerDestroyed( pObject );
+}
+
 void CPhysicsEnvironment::PhantomAdd( CPhysicsObject *pObject )
 {
 	IVP_Controller_Phantom *pPhantom = pObject->GetObject()->get_controller_phantom();

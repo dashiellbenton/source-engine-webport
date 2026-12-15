@@ -1334,6 +1334,10 @@ void CPhysicsObject::BecomeTrigger()
 
 void CPhysicsObject::RemoveTrigger()
 {
+	// what is still inside leaves first: IVP deletes the phantom without core_left_volume events
+	CPhysicsEnvironment *pVEnv = GetVPhysicsEnvironment();
+	if ( pVEnv )
+		pVEnv->TriggerRemoved( this );
 	IVP_Controller_Phantom *pController = m_pObject->get_controller_phantom();
 
 	// NOTE: This will remove the back-link in the object

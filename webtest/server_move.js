@@ -425,10 +425,28 @@ Module.p2move = (function () {
       for (var k = 0; k < 3; k++) if (it.maxs[k] < b.mins[k] || it.mins[k] > b.maxs[k]) return;
       if (it.solid === SOLID_OBB && !obbTouchesBox(it.coll, b)) return;
       if (movedObb && !obbTouchesBox(coll, it)) return;
+      if (isTrigger ? !brushTouches(coll, it) : !brushTouches(it.coll, b)) return;
       rt.method(gameEnts, 2, edict, it.edict);
       server.touches = (server.touches || 0) + 1;
       if (globalThis.__touchLog) globalThis.__touchLog.push([(edict - edicts) / EDICT_SIZE, (it.edict - edicts) / EDICT_SIZE, isTrigger ? 'T' : 'S']); // probes
     });
+  }
+  // Brush triggers (SOLID_BSP without FSOLID_USE_TRIGGER_BOUNDS) touch what overlaps their brushes, as the engine's ClipRayToCollideable
+  // test in CTouchLinks / CTriggerMoved does, not their world AABB. sp_a4_tb_trust_drop's departure elevator has a trigger along its door
+  // ring (OnStartTouch sets not_colliding_with_elevator 0) whose AABB is the whole car: the player standing inside counted as in the door,
+  // the car never closed and the replay stayed behind. The solid's box (b: mins/maxs) as a zero-length box ray against the trigger's
+  // model (native trace op 4); a trigger with no model of its own keeps the box answer.
+  var FSOLID_USE_TRIGGER_BOUNDS = 0x80, MASK_SOLID = 0x200400b, touchRay = 0;
+  function brushTouches(tcoll, b) {
+    if ((rt.method(tcoll, 11) | 0) !== 1 || (rt.method(tcoll, 12) & FSOLID_USE_TRIGGER_BOUNDS)) return true;
+    if (!touchRay) touchRay = rt.malloc(80);
+    var d = rt.dv;
+    rt.u8.fill(0, touchRay, touchRay + 80);
+    for (var k = 0; k < 3; k++) {
+      d.setFloat32(touchRay + k * 4, (b.mins[k] + b.maxs[k]) / 2, true); // m_Start: the box's center, m_Delta 0 (not swept)
+      d.setFloat32(touchRay + 48 + k * 4, (b.maxs[k] - b.mins[k]) / 2, true); // m_Extents
+    }
+    return clipToEntity(touchRay, MASK_SOLID, { coll: tcoll, solid: 1, unk: 0 }) !== 0;
   }
   // SOLID_OBB triggers (prop_portal) touch what overlaps their rotated box, as the engine's partition test does, not their world AABB.
   // A slanted portal's AABB is far bigger than the portal (sp_a1_intro7's portal_b_rm4, pitch -75: 140 x 113 x 92), so the player's
@@ -928,6 +946,7 @@ Module.p2move = (function () {
   }
   // GameFrame each server tick, with the fork's time in Portal 2's CGlobalVars: realtime +0, framecount +4, curtime +12, frametime +16,
   // tickcount +24, interval_per_tick +28.
+  var noPreClientUpdate = /[?&]nopreclientupdate\b/.test(location.search);
   function serverFrame(simulating, realtime, framecount, curtime, frametime, tickcount, interval) {
     if (!rt) return 0; // never started (?game=portal runs the fork's own game)
     // A LevelInit that waited for the server's startup missed the engine's ServerActivate: activate on the first frame instead, one client
@@ -951,6 +970,11 @@ Module.p2move = (function () {
     }
     server.state = 'gameframe';
     guestStep('GameFrame', function () { rt.method(server.dll, 4, simulating ? 1 : 0); });
+    // PreClientUpdate (slot 5), which the engine calls before it sends each frame's snapshots (SV_PreClientUpdate). The fork's engine
+    // calls the stand-in DLL's (lifted_server.cpp), which does nothing, so the game systems' PreClientUpdate never ran: CPaintDatabase
+    // applies the paint blobs' splats there (server.so 0x9f1a60), and no gel ever stuck to a surface (sp_a4_finale1's white floor).
+    // Once per tick here, right after GameFrame. ?nopreclientupdate leaves it out, to compare.
+    if (!noPreClientUpdate) guestStep('PreClientUpdate', function () { rt.method(server.dll, 5, simulating ? 1 : 0); });
     server.state = 'done';
     syncEdicts();
     server.ticks = (server.ticks || 0) + 1; server.frameMs = (server.frameMs || 0) + performance.now() - t0;
@@ -1149,6 +1173,7 @@ Module.p2move = (function () {
     for (var k = 0; k < n; k++) rt.w32(mine.at + k * 4, wrap(rt.r32(list + k * 4)));
     return { skip: true, value: mine.at };
   }
+  var paintSlots = null;
   function serverSystems() {
     var natives = Module.p2client.natives, tables = Module.p2tables(), table = Module.wasmTable;
     // The material system as the client has it: real slots with the client's corrections for materialsystem.so's order, and QueryInterface
@@ -1186,6 +1211,14 @@ Module.p2move = (function () {
         server.clusterLists = (server.clusterLists || 0) + 1;
         return undefined;
       };
+      // World paint: adapters.js Module.p2paint. HasPaintmap reads worldspawn from GetMapEntitiesString (slot 70).
+      if (cls === 'IVEngineServer' && /^(HasPaintmap|SpherePaintSurface|SphereTracePaintSurface|RemoveAllPaint|PaintAllSurfaces|RemovePaint)$/.test(r.name)) {
+        if (!paintSlots) paintSlots = Module.p2paint(rt, argAt, function () {
+          var row = Module.p2tables().IVEngineServer.filter(function (x) { return x.name === 'GetMapEntitiesString'; })[0];
+          return table.get(natives.wrappers[row.w])(natives.engineServer);
+        });
+        return paintSlots[r.name];
+      }
       if (cls === 'IVEngineServer' && r.name === 'GetSinglePlayerSharedMemorySpace') return Module.p2spSharedMemory(rt, argAt); // adapters.js
       if (cls === 'IPhysicsCollision' && /^VCollide(Alloc|Free)UserData$/.test(r.name)) return Module.p2vcollideUserData(rt, argAt, r.name === 'VCollideFreeUserData'); // adapters.js
       // GetModelKeyValue(model, CUtlBuffer &): the fork's runs into a native buffer (native 28) and the bytes are appended to the guest's at its
@@ -1210,6 +1243,31 @@ Module.p2move = (function () {
           if (typeRow && model && (table.get(natives.wrappers[typeRow.w])(self, model) | 0) === 1) // mod_brush
             for (var k = 0; k < 3; k++) { rt.dv.setFloat32(mins + k * 4, rt.dv.getFloat32(mins + k * 4, true) + 1, true); rt.dv.setFloat32(maxs + k * 4, rt.dv.getFloat32(maxs + k * 4, true) - 1, true); }
           return undefined;
+        };
+      }
+      // GetModelKeyValues(model) -> KeyValues * (Portal 2 only; the fork has no such call): the model's embedded keyvalues parsed, owned and
+      // cached by the engine. As a soft stub every answer was NULL, so ParsePropData (server.so 0xa48510) never found a model's prop_data:
+      // props got no health and never broke. sp_a4_finale1's paint bombs (futbol.mdl, "Glass.Small", health 5) stayed DAMAGE_EVENTS_ONLY,
+      // so they hit the funnel's floor without bursting, the floor was never painted white and the orange portal had nowhere to go.
+      // The text comes from the fork (native modelKeyValue, as GetModelKeyValue below); the KeyValues is the guest's own: operator new
+      // 0xb1e170, KeyValues(name) 0xb1c380, LoadFromBuffer(name, text, fs, pathID, proc) 0xb22d30. Kept per model and text.
+      if (cls === 'IVModelInfo' && r.name === 'GetModelKeyValues') {
+        var kvCache = new Map();
+        return function () {
+          var self = rt.r32((regs.esp.value >>> 0) + 4), model = argAt(0) >>> 0, size = rt.malloc(4);
+          var text = model ? Module.wasmTable.get(Module.p2client.natives.modelKeyValue)(rt.r32(self + 4), model, size) >>> 0 : 0, n = rt.r32(size);
+          rt.free(size);
+          if (!text || n <= 0) return 0;
+          var key = model + ':' + rt.cstr(text).slice(0, n), kv = kvCache.get(key);
+          if (kv !== undefined) return kv;
+          var buf = rt.malloc(n + 1); rt.u8.copyWithin(buf, text, text + n); rt.u8[buf + n] = 0;
+          var name = rt.strAlloc('mdl');
+          kv = rt.call(lo + 0xb1e170, 0x24) >>> 0;
+          rt.call(lo + 0xb1c380, kv, name);
+          if (!(rt.call(lo + 0xb22d30, kv, name, buf, 0, 0, 0) & 0xff)) kv = 0;
+          rt.free(buf);
+          kvCache.set(key, kv);
+          return kv;
         };
       }
       if (cls === 'IVModelInfo' && r.name === 'GetModelKeyValue') return function () {

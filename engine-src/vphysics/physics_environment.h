@@ -134,6 +134,7 @@ public:
 	void PreRestore( const physprerestoreparams_t &params );
 	bool Restore( const physrestoreparams_t &params );
 	void PostRestore();
+	void TriggerRemoved( CPhysicsObject *pObject );	// ObjectLeaveTrigger for what is still inside
 	void PhantomAdd( CPhysicsObject *pObject );
 	void PhantomRemove( CPhysicsObject *pObject );
 
