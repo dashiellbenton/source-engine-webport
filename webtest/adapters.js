@@ -76,10 +76,15 @@ Module.p2adapters = function (rt, regs, natives, tables, o) {
     if (cls === 'IPhysicsCollision' && r.name === 'TraceBoxAA') {
       var box = tables[cls].filter(function (x) { return x.name === 'TraceBox' && x.a && x.a.length === 5; })[0], traceBox = table.get(natives.wrappers[box.w]), zero = rt.malloc(24);
       rt.u8.fill(0, zero, zero + 24);
+      var voidTraceAA = typeof location !== 'undefined' && /[?&]voidtraceaa\b/.test(location.search);
       return function () {
         var self = at(4);
-        traceBox(direct ? self : rt.r32(self + 4), forkRay(at(8)), at(12), zero, zero + 12, at(16));
-        return undefined;
+        var tr = at(16);
+        traceBox(direct ? self : rt.r32(self + 4), forkRay(at(8)), at(12), zero, zero + 12, tr);
+        // The result is a bool the simulator checks before it looks at the trace ("hit anything"): as void, the guest read a leftover eax
+        // and kept or dropped the portal walls' hits at random
+        if (voidTraceAA) return undefined; // ?voidtraceaa: as before, to compare
+        return rt.dv.getFloat32(tr + 44, true) < 1 || rt.u8[tr + 54] || rt.u8[tr + 55] ? 1 : 0;
       };
     }
     // DrawModulated(diffuse modulation, first index, index count): Portal 2's IMesh draws with a colour and alpha multiplied in; the fork's

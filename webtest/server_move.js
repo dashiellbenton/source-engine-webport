@@ -773,6 +773,7 @@ Module.p2move = (function () {
         var mem = n ? rt.malloc(n * 4) >>> 0 : 0;
         if (n) rt.u8.copyWithin(mem, p, p + n * 4);
         rt.w32(q, n); rt.w32(q + 4, mem); rt.w32(q + 8, rt.r32(out + 4)); rt.w32(q + 12, n ? releaseBrushQuery() : 0); rt.w32(q + 16, mem);
+        if (globalThis.__brushLog) globalThis.__brushLog.push({ op: 'inAABB', mins: box ? vecAt(argAt(0)) : 0, maxs: vecAt(argAt(1)), mask: argAt(3) >>> 0, model: argAt(4) | 0, brushes: Array.from({ length: Math.min(n, 64) }, function (_, k) { return rt.r32(mem + k * 4) | 0; }) }); // tests
         return undefined;
       },
       15: function () { return worldTrace(7, boxArgs(argAt(0), argAt(1)), 0, 0) >>> 0; },
@@ -781,6 +782,7 @@ Module.p2move = (function () {
         var out = scratchInt(), p = worldTrace(6, argAt(0), 0, out) >>> 0, dst = argAt(2), n = rt.r32(out + 4) | 0;
         if (!p) return 0;
         if (argAt(1)) rt.w32(argAt(1), rt.r32(out));
+        if (globalThis.__brushLog) globalThis.__brushLog.push({ op: 'info', brush: argAt(0) | 0, n: n, contents: rt.r32(out) >>> 0, room: argAt(3) | 0, planes: Array.from({ length: Math.min(n, 12) }, function (_, k) { return [0, 4, 8, 12].map(function (o) { return +rt.dv.getFloat32(p + k * 24 + o, true).toFixed(2); }); }) }); // tests
         if (!dst || (argAt(3) | 0) < n) return -n; // too small an array: minus the sides it needs (the guest sizes its buffer this way)
         rt.u8.copyWithin(dst, p, p + n * 24);
         return n;
@@ -1075,6 +1077,7 @@ Module.p2move = (function () {
           if (rc.tick !== undefined && R.cmds[R.i] && R.cmds[R.i].tick + (R.tickShift | 0) > nowTick) break; // one recorded tick per batch
         }
       }
+      if (replayed && R.onCmd) try { R.onCmd(R.i); } catch (e) { R.onCmdError = String(e); } // test probes: called once per replayed batch
       if (idleTick) { R.idleTicks = (R.idleTicks || 0) + 1; return rt.dv.getFloat32(globals + 28, true); }
       // the client's own view follows the replay too (its camera, and anything that reads the client's angles instead of the command's)
       if (replayed && R.cmds[R.i - 1]) { var ra = R.cmds[R.i - 1].angles; resolveGlobalSymbol('LiftedClient_SetViewAngles').sym(ra[0], ra[1], ra[2]); } // cl_main.cpp
@@ -1330,7 +1333,7 @@ Module.p2move = (function () {
     rt.free(nTables);
     rt.provide('VEngineServerStringTable001', engineTables ? ad.proxyFor('INetworkStringTableContainer', engineTables) : stringTableContainer());
     server.engineTables = !!engineTables;
-    rt.provide('EngineTraceServer004', engineTrace());
+    rt.provide('EngineTraceServer004', server.engineTrace = engineTrace()); // server.engineTrace: tests call its slots directly
     // SceneFileCache002 (choreographed scenes) from the fork's scenefilecache, which the engine never loaded for the lifted server:
     // lifted_server.cpp loads it on first use (LiftedServer_SceneCache). IAppSystem slots 0-7 answer as connected and initialized.
     // Without it every scene was "missing", and the map events chained on their completion (sp_a1_intro1's portals) never ran.
