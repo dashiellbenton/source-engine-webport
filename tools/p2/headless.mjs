@@ -1,7 +1,7 @@
 // Runs the test page in a headless Chromium, so tests don't need the Claude window in front. Local inspection only.
 //   node tools/p2/headless.mjs [url]         starts the browser and a control server on 127.0.0.1:8799
 //   curl -s --data-binary @expr.js 127.0.0.1:8799/eval   evaluates JS in the page (await allowed), prints JSON
-//   curl -s 127.0.0.1:8799/shot?path=/abs/out.png       screenshot;  /console?n=50 recent console lines;  /goto?url=...  /quit
+//   curl -s 127.0.0.1:8799/shot?path=/abs/out.png       screenshot (/frame?q=55: JPEG bytes in the response);  /console?n=50 recent console lines;  /goto?url=...  /quit
 //   /rec?dir=/abs/frames  starts saving screencast frames (JPEG, named by capture time in ms); /rec?stop=1 stops (tools/p2/demo/video.sh)
 //   HEADLESS_PORT=8800: a second instance's control port (default 8799)
 //   /weval?w=N  evaluate in pthread worker N (shared memory: HEAPU32), for a hung main thread
@@ -48,6 +48,10 @@ http.createServer(async (req, res) => {
   try {
     let out;
     if (u.pathname === '/eval') out = await page.evaluate(`(async () => { return (${body}); })()`);
+    else if (u.pathname === '/frame') { // the page as a JPEG in the response (tools/p2/live: the live view)
+      const img = await page.screenshot({ type: 'jpeg', quality: +u.searchParams.get('q') || 55 });
+      res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'no-store', 'access-control-allow-origin': '*' }); res.end(img); return;
+    }
     else if (u.pathname === '/shot') { const c = u.searchParams.get('clip'); await page.screenshot({ path: u.searchParams.get('path'), quality: u.searchParams.get('path').endsWith('.jpg') ? 90 : undefined, clip: c ? (([x, y, width, height]) => ({ x, y, width, height }))(c.split(',').map(Number)) : undefined }); out = 'ok'; } // &clip=x,y,w,h: part of the page (the canvas)
     // /weval: evaluate in a pthread worker, which shares the page's memory (HEAPU32 there): reads guest memory while the main thread hangs
     else if (u.pathname === '/weval') { const ws = page.workers(); const w = ws[+(u.searchParams.get('w') || 0)]; out = w ? await w.evaluate(`(() => { return (${body}); })()`) : 'no worker (' + ws.length + ')'; }
