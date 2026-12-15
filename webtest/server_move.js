@@ -417,15 +417,16 @@ Module.p2move = (function () {
     if (!coll) return;
     if (!gameEnts) gameEnts = rt.call(serverLib.exportsByName.CreateInterface, rt.strAlloc('ServerGameEnts001'), 0) >>> 0;
     if (!gameEnts) return;
-    var b = collideBounds(coll), movedObb = (rt.method(coll, 11) | 0) === SOLID_OBB;
+    var movedSolid = rt.method(coll, 11) | 0, b = isTrigger ? collideBounds(coll) : touchBounds(coll, movedSolid), movedObb = movedSolid === SOLID_OBB;
     entityBoxes().forEach(function (it) {
       if (it.unk === unk) return;
       var trigger = !!(it.flags & FSOLID_TRIGGER), solid = it.solid && !(it.flags & (FSOLID_NOT_SOLID | FSOLID_TRIGGER));
       if (isTrigger ? !solid : !trigger) return;
-      for (var k = 0; k < 3; k++) if (it.maxs[k] < b.mins[k] || it.mins[k] > b.maxs[k]) return;
+      var ib = isTrigger ? touchBounds(it.coll, it.solid) : it; // the solid's touch box (the trigger's own stays its bounds)
+      for (var k = 0; k < 3; k++) if (ib.maxs[k] < b.mins[k] || ib.mins[k] > b.maxs[k]) return;
       if (it.solid === SOLID_OBB && !obbTouchesBox(it.coll, b)) return;
-      if (movedObb && !obbTouchesBox(coll, it)) return;
-      if (isTrigger ? !brushTouches(coll, it) : !brushTouches(it.coll, b)) return;
+      if (movedObb && !obbTouchesBox(coll, ib)) return;
+      if (isTrigger ? !brushTouches(coll, ib) : !brushTouches(it.coll, b)) return;
       rt.method(gameEnts, 2, edict, it.edict);
       server.touches = (server.touches || 0) + 1;
       if (globalThis.__touchLog) globalThis.__touchLog.push([(edict - edicts) / EDICT_SIZE, (it.edict - edicts) / EDICT_SIZE, isTrigger ? 'T' : 'S']); // probes
@@ -490,6 +491,17 @@ Module.p2move = (function () {
     if (!traceScratch) traceScratch = rt.malloc(128);
     rt.method(coll, 15, traceScratch, traceScratch + 12);
     return { mins: vecAt(traceScratch), maxs: vecAt(traceScratch + 12) };
+  }
+  // The box a SOLID_BBOX entity (the player, NPCs) touches triggers with: its collision box at its origin (GetCollisionOrigin 8 +
+  // OBBMins 1 / OBBMaxs 2), as the engine's touch tests build their ray, not WorldSpaceSurroundingBounds (15), which is looser. With the
+  // surrounding box sp_a1_intro3's player touched the podium's east push wall (x -8..-2) from x -25, a unit clear of it, in the tick the
+  // podium trigger enabled the walls; the push (300, applied twice) threw the player across the collapsing floor and the replay never
+  // reached the portal gun. ?loosetouch: the surrounding box again, to compare.
+  var looseTouch = /[?&]loosetouch\b/.test(location.search), SOLID_BBOX = 2;
+  function touchBounds(coll, solid) {
+    if (looseTouch || solid !== SOLID_BBOX) return collideBounds(coll);
+    var org = vecAt(rt.method(coll, 8) >>> 0), mn = vecAt(rt.method(coll, 1) >>> 0), mx = vecAt(rt.method(coll, 2) >>> 0);
+    return { mins: [org[0] + mn[0], org[1] + mn[1], org[2] + mn[2]], maxs: [org[0] + mx[0], org[1] + mx[1], org[2] + mx[2]] };
   }
   function worldEntity() { var unk = edicts ? rt.r32(edicts + 12) : 0; return unk ? rt.method(unk, 6) >>> 0 : 0; }
   // Solid entities with their boxes, once per server tick
@@ -1251,7 +1263,7 @@ Module.p2move = (function () {
       // so they hit the funnel's floor without bursting, the floor was never painted white and the orange portal had nowhere to go.
       // The text comes from the fork (native modelKeyValue, as GetModelKeyValue below); the KeyValues is the guest's own: operator new
       // 0xb1e170, KeyValues(name) 0xb1c380, LoadFromBuffer(name, text, fs, pathID, proc) 0xb22d30. Kept per model and text.
-      if (cls === 'IVModelInfo' && r.name === 'GetModelKeyValues') {
+      if (cls === 'IVModelInfo' && r.name === 'GetModelKeyValues' && !/[?&]nomodelkv\b/.test(location.search)) { // ?nomodelkv: NULL again, to compare
         var kvCache = new Map();
         return function () {
           var self = rt.r32((regs.esp.value >>> 0) + 4), model = argAt(0) >>> 0, size = rt.malloc(4);

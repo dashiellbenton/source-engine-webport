@@ -615,10 +615,17 @@ Module.p2paint = function (rt, argAt, entitiesString) {
     }
     return best ? best.power : store.base;
   };
-  // The level's paint maps exist when worldspawn says "paintinmap" "1", as engine.so reads it
+  // The level's paint maps exist when worldspawn says "paintinmap" "1", as engine.so reads it. Checked again on every level change,
+  // keyed by the map's name: keyed by the entity string's address, a level change could reuse the address, and the replays (which
+  // start on sp_a1_intro1, no paint, then change level) kept "no paint maps" into sp_a4_finale1, where every gel splat was dropped.
+  // A new level also starts unpainted: paint is per level, and the old level's models are gone.
   var hasPaintmap = function () {
-    var ents = entitiesString() >>> 0;
-    if (ents !== store.entities) { store.entities = ents; store.has = !!ents && /"paintinmap"\s+"1"/.test(rt.cstr(ents).slice(0, 4096)); }
+    var map = (Module.p2move && Module.p2move.server && Module.p2move.server.map) || '';
+    if (map !== store.map) {
+      var ents = entitiesString() >>> 0, head = '';
+      if (ents) { var end = ents; while (end < ents + 4096 && rt.u8[end]) end++; head = new TextDecoder().decode(rt.u8.slice(ents, end)); }
+      store.map = map; store.has = /"paintinmap"\s+"1"/.test(head); store.models.clear(); store.base = 4;
+    }
     return store.has ? 1 : 0;
   };
   return {
