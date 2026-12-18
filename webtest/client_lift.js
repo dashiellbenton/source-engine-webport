@@ -832,6 +832,31 @@ Module.p2client = (function () {
     catch (err) { return guestFailed('create', err, sp, ftop); }
   }
   // The engine's level calls to the lifted client once its classes are in (?server): IBaseClientDLL slots 5, 6, 7
+  // The commentary HUD (CHudCommentary, client.so vtable 0x12409d0) fades itself out on its first Paint with no commentary node: it sets a
+  // flag (panel +0x66c) and starts the HideCommentary sequence, Alpha 255 to 0 over 0.5 s. When that first paint came less than 0.5 s before a
+  // level change, the level's init cleared the HUD's running animations with the fade half done: the flag kept it from starting again, and its
+  // speaker icon and bar stayed at alpha 136-153 under every caption on every later level. On the desktop the first paint comes after the level
+  // is up. After LevelInitPostEntity, a commentary panel with the fade started, no node (+0x158 -1) and alpha left over gets the fade's end value.
+  // Panel offsets are vgui::Panel's (alpha +0x120) as Paint (0xa0c530) reads them.
+  var clientDllName = 0;
+  function finishCommentaryFade() {
+    var row = function (cls, name) { return tables[cls].filter(function (x) { return x.name === name && x.w !== undefined; })[0]; };
+    var ip = natives.list[1], tbl = Module.wasmTable, fixed = 0;
+    var call = function (name) { var args = [ip].concat([].slice.call(arguments, 1)); return tbl.get(natives.wrappers[row('IPanel', name).w]).apply(null, args); };
+    var mod = clientDllName || (clientDllName = rt.strAlloc('ClientDLL')), root = tbl.get(natives.wrappers[row('ISurface', 'GetEmbeddedPanel').w])(natives.list[0]) >>> 0;
+    var walk = function (p, d) {
+      if (!p || d > 14) return;
+      var nm = call('GetName', p);
+      if (nm && rt.cstr(nm) === 'HudCommentary') {
+        var cp = call('GetPanel', p, mod) >>> 0;
+        if (cp && rt.u8[cp + 0x66c] && (rt.r32(cp + 0x158) | 0) === -1 && rt.dv.getFloat32(cp + 0x120, true) > 0) { rt.dv.setFloat32(cp + 0x120, 0, true); fixed++; }
+        return;
+      }
+      for (var i = 0, k = call('GetChildCount', p) | 0; i < k; i++) walk(call('GetChild', p, i) >>> 0, d + 1);
+    };
+    walk(root, 0);
+    if (fixed) report.commentaryFadeFixed = (report.commentaryFadeFixed || 0) + fixed;
+  }
   function clientLevel(slot, a) {
     if (!recvClient) return;
     syncGlobals();
@@ -857,6 +882,7 @@ Module.p2client = (function () {
       if (slot === 26 || slot === 6) runStringCallbacks();
       if (slot === 7) stringCallbacks.clear(); // LevelShutdown: the level's tables go away; the next level's register again
       rt.method(recvClient, slot, a); diff();
+      if (slot === 6) try { finishCommentaryFade(); } catch (e) { report.commentaryFadeError = String(e).slice(0, 200); }
       // View_Render (26) comes every frame: counted and timed instead of listed
       if (slot === 26) { if (!exposure) startExposure(); report.views = (report.views || 0) + 1; report.viewMs = (report.viewMs || 0) + performance.now() - t; }
       else { (report.levelCalls = report.levelCalls || []).push(slot + ' ' + Math.round(performance.now() - t) + ' ms'); if (slot !== 34) console.log('[client.so] level call ' + slot + ' (' + Math.round(performance.now() - t) + ' ms) t=' + performance.now().toFixed(0)); }
