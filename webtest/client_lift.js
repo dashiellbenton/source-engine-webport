@@ -984,7 +984,7 @@ Module.p2client = (function () {
           }
           lum.sort();
           var now = performance.now(), dt = Math.min(0.5, (now - last) / 1000); last = now;
-          var shown = Math.max(exposure.scale, EXPOSURE_REF); // the exposure the measured frame was drawn at
+          var hdrOn = !!Module.p2hdr, shown = hdrOn ? exposure.scale : Math.max(exposure.scale, EXPOSURE_REF); // the exposure the measured frame was drawn at (?hdr: the shaders apply it)
           exposure.scene = Math.max(1e-4, sum / 256 / shown);
           var lo = fl(cv('mat_autoexposure_min'), 0.5), hi = fl(cv('mat_autoexposure_max'), 2), rate = fl(cv('mat_hdr_manual_tonemap_rate'), 1);
           // The map's env_tonemap_controller, as the client copied it (0x9e1d00): custom min at 0x19917f0 if the byte at 0x19917f6 is set,
@@ -999,9 +999,10 @@ Module.p2client = (function () {
           var want = Math.min(hi, Math.max(lo, shown * scalar));
           exposure.scale += (want - exposure.scale) * Math.min(1, dt * rate * 2);
           rt.dv.setFloat32(rt.r32(force + 28) + 44, exposure.scale, true);
-          exposure.gain = Math.min(2, Math.pow(Math.max(1, exposure.scale / EXPOSURE_REF), 1 / 2.2));
+          exposure.gain = hdrOn ? 1 : Math.min(2, Math.pow(Math.max(1, exposure.scale / EXPOSURE_REF), 1 / 2.2));
           if (!exposure.set) { try { exposure.set = resolveGlobalSymbol('p2_set_exposure').sym; } catch (err) { exposure.set = function () {}; } }
           exposure.set(exposure.gain);
+          if (hdrOn) { if (!exposure.tonemap) { try { exposure.tonemap = resolveGlobalSymbol('p2_set_tonemap').sym; } catch (err) { exposure.tonemap = function () {}; } } exposure.tonemap(exposure.scale); }
         }
       }
       return blit.apply(gl, arguments);

@@ -16,6 +16,8 @@
 #include "mathlib/mathlib.h"
 #include "materialsystem/imaterialsystem.h"
 #include "VGuiMatSurface/IMatSystemSurface.h"
+#include "materialsystem/imaterialsystemhardwareconfig.h"
+#include <emscripten.h>
 #include <unordered_map>
 #include "tier0/memdbgon.h"
 
@@ -30,6 +32,27 @@ int LiftedClient_DrawStaticProps(const unsigned short *leaves, int count); // st
 // bloom 2, DoF 3, HDR 4, world normal 5, cull front 6, cache full scene 7).
 static inline int I(const void *p, int o) { return *(const int *)((const char *)p + o); }
 static inline float F(const void *p, int o) { return *(const float *)((const char *)p + o); }
+// Tone mapping for the page's ?hdr mode. Portal 2's client asks its own hardware config, answers LDR, and never calls the tone map API,
+// so the shaders' tone map constant (pixel c30.x) stayed 1. Each guest 3D view gets the page's exposure (p2_set_tonemap, through
+// IMatRenderContext::GetToneMappingScaleLinear's store); 2D views and the frame outside any view get 1, so the HUD isn't scaled.
+extern IMaterialSystemHardwareConfig *g_pMaterialSystemHardwareConfig; // tier2
+static float s_flPageToneMap = 1.0f;
+extern "C" EMSCRIPTEN_KEEPALIVE void p2_set_tonemap(float flScale)
+{
+	if (IsFinite(flScale) && flScale > 0.0f)
+		s_flPageToneMap = flScale;
+}
+static CUtlVector<bool> s_ViewIs3D;
+static int s_nToneMapApplied;
+extern "C" EMSCRIPTEN_KEEPALIVE int p2_tonemap_debug() { return !g_pMaterialSystemHardwareConfig ? -1 : g_pMaterialSystemHardwareConfig->GetHardwareHDRType() * 100000000 + g_pMaterialSystemHardwareConfig->GetHDREnabled() * 10000000 + g_pMaterialSystemHardwareConfig->GetHDRType() * 1000000 + MIN(s_nToneMapApplied, 999999); } // tests
+static void ApplyViewToneMap()
+{
+	s_nToneMapApplied++;
+	bool hdr = g_pMaterialSystemHardwareConfig && g_pMaterialSystemHardwareConfig->GetHDRType() != HDR_TYPE_NONE;
+	float scale = ( hdr && s_ViewIs3D.Count() && s_ViewIs3D.Tail() ) ? s_flPageToneMap : 1.0f;
+	CMatRenderContextPtr pRenderContext( materials );
+	pRenderContext->SetToneMappingScaleLinear( Vector( scale, scale, scale ) );
+}
 static int s_LastPush51[66]; // tests: the last guest view Push3DView's depth-texture form got (render view slot -12)
 static CViewSetup ForkView(const void *g)
 {
@@ -316,9 +339,9 @@ double LiftedRenderView(int slot, int *a)
 	case 36: return rv->DoesBoxIntersectWaterVolume(*(const Vector *)a[0], *(const Vector *)a[1], a[2]);
 	case 37: rv->SetAreaState((unsigned char *)a[0], (unsigned char *)a[1]); return 0;
 	case 38: rv->VGui_Paint(a[0]); return 0;
-	case 39: { CViewSetup v = ForkView((void *)a[1]); rv->Push3DView(v, a[2], (ITexture *)a[3], (VPlane *)a[4]); return 0; }
-	case 40: { CViewSetup v = ForkView((void *)a[1]); rv->Push2DView(v, a[2], (ITexture *)a[3], (VPlane *)a[4]); return 0; }
-	case 41: rv->PopView((VPlane *)a[1]); return 0;
+	case 39: { CViewSetup v = ForkView((void *)a[1]); rv->Push3DView(v, a[2], (ITexture *)a[3], (VPlane *)a[4]); s_ViewIs3D.AddToTail(true); ApplyViewToneMap(); return 0; }
+	case 40: { CViewSetup v = ForkView((void *)a[1]); rv->Push2DView(v, a[2], (ITexture *)a[3], (VPlane *)a[4]); s_ViewIs3D.AddToTail(false); ApplyViewToneMap(); return 0; }
+	case 41: rv->PopView((VPlane *)a[1]); if (s_ViewIs3D.Count()) s_ViewIs3D.RemoveMultipleFromTail(1); ApplyViewToneMap(); return 0;
 	case 42: rv->SetMainView(*(const Vector *)a[0], *(const QAngle *)a[1]); return 0;
 	case 43: rv->ViewSetupVisEx((a[0] & 0xff) != 0, a[1], (const Vector *)a[2], *(unsigned int *)a[3]); return 0;
 	case 44: rv->OverrideViewFrustum((VPlane *)a[0]); return 0;
@@ -326,7 +349,7 @@ double LiftedRenderView(int slot, int *a)
 	case 48: rv->EndUpdateLightmaps(); return 0;
 	case 49: rv->OLD_SetOffCenterProjectionMatrix(fa[0], fa[1], fa[2], fa[3], fa[4], fa[5], fa[6], fa[7]); return 0;
 	case 50: rv->OLD_SetProjectionMatrixOrtho(fa[0], fa[1], fa[2], fa[3], fa[4], fa[5]); return 0;
-	case 51: { CViewSetup v = ForkView((void *)a[1]); memcpy(s_LastPush51, (void *)a[1], sizeof(s_LastPush51)); rv->Push3DView(v, a[2], (ITexture *)a[3], (VPlane *)a[4], (ITexture *)a[5]); return 0; }
+	case 51: { CViewSetup v = ForkView((void *)a[1]); memcpy(s_LastPush51, (void *)a[1], sizeof(s_LastPush51)); rv->Push3DView(v, a[2], (ITexture *)a[3], (VPlane *)a[4], (ITexture *)a[5]); s_ViewIs3D.AddToTail(true); ApplyViewToneMap(); return 0; }
 	case 52: { CViewSetup v = ForkView((void *)a[0]); rv->GetMatricesForView(v, (VMatrix *)a[1], (VMatrix *)a[2], (VMatrix *)a[3], (VMatrix *)a[4]); return 0; }
 	case 54: return 0; // DoesBrushModelNeedPowerOf2Framebuffer
 	case 55: DrawBrushArray(rv, a[1], (const GuestBrushInstance *)a[2], a[3]); return 0;

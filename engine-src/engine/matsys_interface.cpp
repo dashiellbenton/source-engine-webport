@@ -172,10 +172,14 @@ void mat_hdr_level_Callback( IConVar *var, const char *pOldString, float flOldVa
 
 #if defined( CSS_PERF_TEST ) || defined( __EMSCRIPTEN__ ) // Port: LDR only. HDR's auto exposure measures the frame with occlusion
 	// queries, which WebGL doesn't have, so the tonemap scale never settles and the original Portal's HDR maps came out blown white.
-	ConVarRef hdr( var );
-	if ( hdr.GetInt() > 0 )
-		hdr.SetValue( 0 );
-	return;
+	// -webhdr (the page's ?hdr): integer HDR, the page supplies the exposure through mat_force_tonemap_scale.
+	if ( !CommandLine()->FindParm( "-webhdr" ) )
+	{
+		ConVarRef hdr( var );
+		if ( hdr.GetInt() > 0 )
+			hdr.SetValue( 0 );
+		return;
+	}
 #endif
 	// Can do any reloading that is necessary here upon change.
 	// FIXME: should check if there is actually going to be a change here (ie. are we able to run in HDR
