@@ -264,6 +264,22 @@ FORCEINLINE void GLMContext::FlushDrawStates( uint nStartIndex, uint nEndIndex, 
 			m_pBoundPair->m_fakeSRGBEnableValue = flWantSRGB;
 		}
 	}
+	if ( m_pBoundPair->m_locFragmentSRGBReadMask >= 0 )
+	{
+		// Port: render targets read with sRGB on get decoded in the shader; other textures were converted to sRGB formats.
+		int nMask = 0;
+		for ( int i = 0; i < 16; i++ )
+		{
+			const CGLMTex *pT = m_samplers[i].m_pBoundTex;
+			if ( pT && m_samplers[i].m_samp.m_packed.m_srgb && ( pT->m_layout->m_key.m_texFlags & ( kGLMTexSRGB | kGLMTexRenderable ) ) == kGLMTexRenderable )
+				nMask |= 1 << i;
+		}
+		if ( m_pBoundPair->m_SRGBReadMaskValue != nMask )
+		{
+			gGL->glUniform1i( m_pBoundPair->m_locFragmentSRGBReadMask, nMask );
+			m_pBoundPair->m_SRGBReadMaskValue = nMask;
+		}
+	}
 #endif
 	
 	GL_BATCH_PERF( m_FlushStats.m_nNumChangedSamplers += m_nNumDirtySamplers );

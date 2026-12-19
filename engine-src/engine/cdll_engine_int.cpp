@@ -1994,19 +1994,24 @@ void ClientDLL_Unload()
 // Purpose: Called when the game initializes and whenever the vid_mode is changed
 //   so the HUD can reinitialize itself.
 //-----------------------------------------------------------------------------
+#ifdef __EMSCRIPTEN__
+// Portal 2's lifted client.so gets the same frame calls when the page turns them on (lifted_client.cpp)
+void LiftedClient_Frame( int slot, int arg );
+#endif
+
 void ClientDLL_HudVidInit( void )
 {
 	g_ClientDLL->HudVidInit();
+#ifdef __EMSCRIPTEN__
+	// Port: HudVidInit is slot 9. Without it the HUD elements' VidInit never ran: the portal crosshair (HUDQuickInfo) never fetched its
+	// icons and drew nothing.
+	LiftedClient_Frame( 9, 0 );
+#endif
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: Allow client .dll to modify input data
 //-----------------------------------------------------------------------------
-
-#ifdef __EMSCRIPTEN__
-// Portal 2's lifted client.so gets the same frame calls when the page turns them on (lifted_client.cpp)
-void LiftedClient_Frame( int slot, int arg );
-#endif
 
 void ClientDLL_ProcessInput( void )
 {

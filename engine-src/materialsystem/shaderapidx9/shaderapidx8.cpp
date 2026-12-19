@@ -13207,7 +13207,13 @@ void CShaderAPIDx8::SetToneMappingScaleLinear( const Vector &scale )
 			case HDR_TYPE_INTEGER:
 				mode_uses_srgb = true;
 				m_ToneMappingScale.x = scale_to_use.x;							// output scale
+#ifdef __EMSCRIPTEN__
+				// Port: Portal 2's maps ship only 8-bit DXT5 cubemaps (no .hdr.vtf at 1/16), so the 16x reflection scale made every
+				// envmap ~16 times too bright: observation glass read as a flat pale panel instead of the dark room behind it.
+				m_ToneMappingScale.z = 1.0;
+#else
 				m_ToneMappingScale.z = 16.0;									// reflection map scale
+#endif
 				break;
 		}
 

@@ -279,6 +279,8 @@ public:
 	
 	GLint					m_locFragmentFakeSRGBEnable;	// "flSRGBWrite" - set to 1.0 to effect sRGB encoding on output
 	float					m_fakeSRGBEnableValue;			// shadow to avoid redundant sets of the m_locFragmentFakeSRGBEnable uniform
+	GLint					m_locFragmentSRGBReadMask;		// Port: "p2SRGBReadMask" - render-target samplers to sRGB-decode in the shader
+	int						m_SRGBReadMaskValue;			// shadow of the above
 		// init it to -1.0 at link or relink, so it will trip on any legit incoming value (0.0 or 1.0)
 
 	GLint					m_locSamplers[ GLM_SAMPLER_COUNT ];			// "sampler0 ... sampler1..."

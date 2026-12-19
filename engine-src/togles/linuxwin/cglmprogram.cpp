@@ -715,6 +715,8 @@ CGLMShaderPair::CGLMShaderPair( GLMContext *ctx  )
 	
 	m_locFragmentFakeSRGBEnable = -1;
 	m_fakeSRGBEnableValue = -1.0f;
+	m_locFragmentSRGBReadMask = -1;
+	m_SRGBReadMaskValue = -1;
 	
 	memset( m_locSamplers, 0xFF, sizeof( m_locSamplers ) );
 	
@@ -860,6 +862,8 @@ bool CGLMShaderPair::ValidateProgramPair()
 
 			m_locFragmentFakeSRGBEnable = gGL->glGetUniformLocation( m_program, "flSRGBWrite" );
 			m_fakeSRGBEnableValue = -1.0f;
+			m_locFragmentSRGBReadMask = gGL->glGetUniformLocation( m_program, "p2SRGBReadMask" );
+			m_SRGBReadMaskValue = -1;
 
 			for (int sampler = 0; sampler < 16; sampler++)
 			{
@@ -889,6 +893,8 @@ bool CGLMShaderPair::ValidateProgramPair()
 			m_locFragmentParams = -1;
 			m_locFragmentFakeSRGBEnable = -1;
 			m_fakeSRGBEnableValue = -999;
+			m_locFragmentSRGBReadMask = -1;
+			m_SRGBReadMaskValue = -1;
 
 			memset( m_locSamplers, 0xFF, sizeof(m_locSamplers) );
 
