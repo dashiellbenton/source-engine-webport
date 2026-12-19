@@ -11,7 +11,7 @@
 import http from 'node:http';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
-const { chromium } = require(process.env.PLAYWRIGHT_CORE || '/home/dbenton/toasterball-decomp/node_modules/playwright-core');
+const { chromium } = require(process.env.PLAYWRIGHT_CORE || new URL('./node_modules/playwright-core', import.meta.url).pathname);
 
 const url = process.argv[2] || 'http://localhost:8766/hl2_launcher.html?map=sp_a1_intro1&server&client&clientframe&clientview&serverwatch';
 const browser = await chromium.launch({

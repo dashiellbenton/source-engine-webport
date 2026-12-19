@@ -738,6 +738,11 @@ void CRender::PopView( Frustum frustumPlanes )
 	{
 		if ( !m_ViewStack.Top().m_bIs2DView )
 		{
+			// port: restore the cached clip distances too. Portal 2's client pushes and pops its flashlight shadow depth views (zFar 1500
+			// for intro7's sunlight) inside the main view, and R_DrawSkyBox sizes the sky cube from GetZFar(): left at the shadow view's
+			// value, the sky sat ~870 units out and covered every farther surface with the sky texture (sky_white: white windows).
+			m_zNear = m_ViewStack.Top().m_View.zNear;
+			m_zFar = m_ViewStack.Top().m_View.zFar;
 			ExtractMatrices();
 			OnViewActive( frustumPlanes );
 		}

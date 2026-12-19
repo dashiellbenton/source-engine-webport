@@ -49,6 +49,7 @@
 #include "generichash.h"
 #include "tier2/renderutils.h"
 #include "ipooledvballocator.h"
+#include "materialsystem/itexture.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -2439,7 +2440,30 @@ int LiftedClient_DrawStaticProps( const unsigned short *leaves, int count )
 	if ( s_Opaque.Count() )
 		s_StaticPropMgr.DrawStaticProps( s_Opaque.Base(), s_Opaque.Count(), false, false );
 	if ( s_Translucent.Count() )
+	{
+		// Refract glass (glass_observation_1 and friends) samples the frame buffer copy. On desktop the client's translucent pass calls
+		// UpdateRefractTexture for renderables that use it; these props never reach the client, so copy the scene drawn so far here.
+		// Without it the glass showed last frame's copy of itself, which converged to the refract tint: white windows.
+		bool bRefract = false;
+		for ( int i = 0; i < s_Translucent.Count() && !bRefract; i++ )
+		{
+			const model_t *pModel = static_cast<CStaticProp *>( s_Translucent[i] )->GetModel();
+			bRefract = pModel && ( pModel->flags & MODELFLAG_STUDIOHDR_USES_FB_TEXTURE );
+		}
+		if ( bRefract )
+		{
+			CMatRenderContextPtr pRenderContext( materials );
+			ITexture *pTexture = materials->FindTexture( "_rt_PowerOfTwoFB", TEXTURE_GROUP_RENDER_TARGET );
+			if ( pTexture && !pTexture->IsError() )
+			{
+				Rect_t rect;
+				pRenderContext->GetViewport( rect.x, rect.y, rect.width, rect.height );
+				pRenderContext->CopyRenderTargetToTextureEx( pTexture, 0, &rect, NULL );
+				pRenderContext->SetFrameBufferCopyTexture( pTexture );
+			}
+		}
 		s_StaticPropMgr.DrawStaticProps( s_Translucent.Base(), s_Translucent.Count(), false, false );
+	}
 	return s_Opaque.Count() + s_Translucent.Count();
 #else
 	return 0;
