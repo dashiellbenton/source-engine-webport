@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import zlib from 'node:zlib';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
-const { chromium } = require(process.env.PLAYWRIGHT_CORE || '/home/dbenton/toasterball-decomp/node_modules/playwright-core');
+const { chromium } = require(process.env.PLAYWRIGHT_CORE || new URL('../node_modules/playwright-core', import.meta.url).pathname);
 
 const ROOT = new URL('../../../', import.meta.url).pathname;
 const URL_ = process.env.TEST_URL || 'http://localhost:8766/hl2_launcher.html?map=sp_a1_intro1&server&client&clientframe&clientview&cmd=sv_cheats%201';

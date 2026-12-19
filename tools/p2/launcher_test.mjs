@@ -4,7 +4,7 @@
 //   node tools/p2/launcher_test.mjs <launcher url ending ?nopicker> <install folder> [seconds after start] [depot folder] [screenshot]
 import { createRequire } from 'module';
 const require = createRequire(import.meta.url);
-const { chromium } = require(process.env.PLAYWRIGHT_CORE || '/home/dbenton/toasterball-decomp/node_modules/playwright-core');
+const { chromium } = require(process.env.PLAYWRIGHT_CORE || new URL('./node_modules/playwright-core', import.meta.url).pathname);
 const [url, dir, secs = '60', depot = '', shot = 'logs/launcher_test.jpg'] = process.argv.slice(2);
 const browser = await chromium.launch({ executablePath: process.env.CHROME || `${process.env.HOME}/.cache/ms-playwright/chromium-1243/chrome-linux64/chrome`,
   args: ['--headless=new', '--use-angle=vulkan', '--enable-features=Vulkan', '--ignore-gpu-blocklist', '--enable-gpu-rasterization'] });
