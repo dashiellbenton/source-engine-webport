@@ -326,6 +326,8 @@ Module.p2client = (function () {
       if (cls === 'IGameEventManager2' && /Listener$/.test(r.name) && a[1]) a[1] = resolveGlobalSymbol('LiftedEventListener').sym(0, a[1]) >>> 0;
       // Tests: report.matCalls counts render context calls; report.recordMat = n logs the next n with their arguments to report.matSeq;
       // report.skipMat = {name: 1} drops a call
+      if (report.surfCalls && cls === 'ISurface') { var sk = r.name + (r.name === 'DrawSetTextureFile' && a[2] ? ':' + rt.cstr(a[2]) : ''); report.surfCalls[sk] = (report.surfCalls[sk] || 0) + 1; } // tests: report.surfCalls = {}
+      if (report.surfLog && cls === 'ISurface' && report.surfLog.length < 40 && /^Draw(SetColor|SetTexture|TexturedPolygon)$/.test(r.name)) report.surfLog.push(r.name + ' ' + a.slice(1, 5).join(',') + (r.name === 'DrawTexturedPolygon' ? ' v=' + [0, 1, 2, 3, 4, 5, 6, 7].map(function (k) { return rt.dv.getFloat32(a[2] + k * 4, true).toFixed(2); }).join(',') : '')); // tests: report.surfLog = []
       if (report.findVars && cls === 'IMaterial' && r.name === 'FindVar' && a[1]) { var fv = rt.cstr(a[1]); report.findVars[fv] = (report.findVars[fv] || 0) + 1; } // tests: report.findVars = {}
       if (cls === 'IMatRenderContext' && (clientLog || report.recordMat || report.skipMat || report.skipQuads)) {
         var mc = report.matCalls = report.matCalls || {}; mc[r.name] = (mc[r.name] || 0) + 1;

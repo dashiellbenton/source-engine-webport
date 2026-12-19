@@ -2540,6 +2540,17 @@ void D3DToGL::Handle_TEX( uint32 dwToken, bool bIsTexLDL )
 	
 	Assert( (dwSrc1Token & D3DSP_REGNUM_MASK) < ARRAYSIZE( m_dwSamplerTypes ) );
 	uint32 nSamplerType = m_dwSamplerTypes[dwSrc1Token & D3DSP_REGNUM_MASK];
+#ifdef __EMSCRIPTEN__
+	// Port: WebGL can't toggle sRGB decode per sampler, so render targets read with sRGB on decode in the shader (p2SRGBRead).
+	const bool bSRGBWrap = !m_bVertexShader;
+	const int nSRGBSampler = (int)( dwSrc1Token & D3DSP_REGNUM_MASK );
+	#define P2_TEXWRAP_OPEN ( bSRGBWrap ? "p2SRGBRead( " : "" )
+	char szSRGBClose[16];
+	V_snprintf( szSRGBClose, sizeof( szSRGBClose ), bSRGBWrap ? ", %d )" : "", nSRGBSampler );
+#else
+	#define P2_TEXWRAP_OPEN ""
+	const char *szSRGBClose = "";
+#endif
 	if ( nSamplerType == SAMPLER_TYPE_2D )
 	{
 		const bool bIsShadowSampler = ( ( 1 << ( (int) ( dwSrc1Token & D3DSP_REGNUM_MASK ) ) ) & m_nShadowDepthSamplerMask ) != 0;
@@ -2554,7 +2565,7 @@ void D3DToGL::Handle_TEX( uint32 dwToken, bool bIsTexLDL )
 			V_snprintf( szExtra, sizeof( szExtra ), ".%c", GetSwizzleComponent( pSrc0Reg, 3 ) );
 			V_strncat( szLOD, szExtra, sizeof( szLOD ) );
 
-			PrintToBufWithIndents( *m_pBufALUCode, "%s = %s( %s, %s, %s );\n", pDestReg, "textureLod", pSrc1Reg, sCoordVar.String(), szLOD );
+			PrintToBufWithIndents( *m_pBufALUCode, "%s = %s%s( %s, %s, %s )%s;\n", pDestReg, P2_TEXWRAP_OPEN, "textureLod", pSrc1Reg, sCoordVar.String(), szLOD, szSRGBClose );
 		}
 		else if ( bIsShadowSampler )
 		{
@@ -2572,12 +2583,12 @@ void D3DToGL::Handle_TEX( uint32 dwToken, bool bIsTexLDL )
 			// We use the vec4 variant of texture2DProj() intentionally here, since it lines up well with Direct3D.
 
 			CUtlString s4DProjCoords = EnsureNumSwizzleComponents( pSrc0Reg, 4 ); // Ensure vec4 variant
-			PrintToBufWithIndents( *m_pBufALUCode, "%s = textureProj( %s, %s );\n", pDestReg, pSrc1Reg, s4DProjCoords.String() );
+			PrintToBufWithIndents( *m_pBufALUCode, "%s = %stextureProj( %s, %s )%s;\n", pDestReg, P2_TEXWRAP_OPEN, pSrc1Reg, s4DProjCoords.String(), szSRGBClose );
 		}
 		else
 		{
 			CUtlString sCoordVar = EnsureNumSwizzleComponents( pSrc0Reg, bIsShadowSampler ? 3 : 2 );
-			PrintToBufWithIndents( *m_pBufALUCode, "%s = texture( %s, %s );\n", pDestReg, pSrc1Reg, sCoordVar.String() );
+			PrintToBufWithIndents( *m_pBufALUCode, "%s = %stexture( %s, %s )%s;\n", pDestReg, P2_TEXWRAP_OPEN, pSrc1Reg, sCoordVar.String(), szSRGBClose );
 		}
 	}
 	else if ( nSamplerType == SAMPLER_TYPE_3D )
@@ -2604,6 +2615,7 @@ void D3DToGL::Handle_TEX( uint32 dwToken, bool bIsTexLDL )
 	{
 		Error( "TEX instruction: unsupported sampler type used" );
 	}
+#undef P2_TEXWRAP_OPEN
 }
 
 void D3DToGL::StrcatToHeaderCode( const char *pBuf )
@@ -3695,6 +3707,14 @@ int D3DToGL::TranslateShader( uint32* code, CUtlBuffer *pBufDisassembledCode, bo
 		// Set this guy to 1 when the sRGBWrite state is true, otherwise 0
 		StrcatToHeaderCode( "uniform float flSRGBWrite;\n" );
 	}
+#ifdef __EMSCRIPTEN__
+	if ( !m_bVertexShader )
+	{
+		// Port: bit n set = sampler n is a render target read with sRGB on, so decode here (WebGL has no per-sampler decode toggle).
+		StrcatToHeaderCode( "uniform int p2SRGBReadMask;\n" );
+		StrcatToHeaderCode( "vec4 p2SRGBRead( vec4 c, int n ) { if ( ( ( p2SRGBReadMask >> n ) & 1 ) != 0 ) { vec3 v = max( c.rgb, vec3( 0.0 ) ); c.rgb = mix( v / 12.92, pow( ( v + 0.055 ) / 1.055, vec3( 2.4 ) ), step( 0.04045, v ) ); } return c; }\n" );
+	}
+#endif
 
 	PrintToBuf( *m_pBufHeaderCode, "\n" );
 
