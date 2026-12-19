@@ -563,6 +563,8 @@ void CShaderDeviceMgrDx8::CheckVendorDependentAlphaToCoverage( HardwareCaps_t *p
 // Port: LDR only (see mat_hdr_level_Callback in engine/matsys_interface.cpp). This copy registers first, so it's the one the others link to.
 static void HDRLevelLDROnly( IConVar *var, const char *, float )
 {
+	if ( CommandLine()->FindParm( "-webhdr" ) ) // the page's ?hdr: integer HDR allowed
+		return;
 	ConVarRef hdr( var );
 	if ( hdr.GetInt() != 0 )
 		hdr.SetValue( 0 );
@@ -1061,6 +1063,9 @@ bool CShaderDeviceMgrDx8::ComputeCapsFromD3D( HardwareCaps_t *pCaps, int nAdapte
 
 #ifdef TOGLES
 	bSupportsInteger16Textures = caps.SupportInt16Format;
+#endif
+#ifdef __EMSCRIPTEN__
+	bSupportsInteger16Textures = true; // Port: togles uploads 16-bit integer textures as half floats when EXT_texture_norm16 is missing
 #endif
 
 	// Do we have everything necessary to run with integer HDR?  Note that

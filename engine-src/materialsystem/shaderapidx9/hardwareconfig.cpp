@@ -1240,7 +1240,13 @@ int CHardwareConfig::GetMaxVertexTextureDimension() const
 
 HDRType_t CHardwareConfig::GetHDRType() const
 {
+#ifdef __EMSCRIPTEN__
+	// Port: the page's ?hdr (-webhdr). This DLL's mat_hdr_level is its own LDR-only copy, separate from the one the console sets.
+	static const bool s_bWebHDR = CommandLine()->FindParm( "-webhdr" ) != 0;
+	bool enabled = ( s_bWebHDR || mat_hdr_level.GetInt() >= 2 ) && GetHDREnabled();
+#else
 	bool enabled = (mat_hdr_level.GetInt() >= 2) && GetHDREnabled();
+#endif
 	int dxlev = GetDXSupportLevel();
 	int dxsupp = dxlev >= 90;
 	HDRType_t caps_hdr = m_Caps.m_HDRType;

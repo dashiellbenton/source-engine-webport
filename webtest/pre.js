@@ -89,6 +89,10 @@ if (typeof location !== 'undefined') { var setArg = /[?&]set=([a-z0-9_.,-]+)/.ex
 // other 60 fps frame
 if (typeof location !== 'undefined' && /[?&]server\b/.test(location.search)) Module['arguments'].push('-liftedserver', '+cl_localnetworkbackdoor', '0', '+sv_maxupdaterate', '100', '+sv_maxcmdrate', '100', '+cl_updaterate', '100', '+cl_cmdrate', '100', '+rate', '786432');
 // ?clientview: the lifted client draws the view (View_Render, lifted_client.cpp)
+// Integer HDR: Portal 2 is lit for its auto exposure (up to 50x in dark areas), which only the shaders' HDR path can apply before the
+// frame is 8-bit. Default for Portal 2; ?nohdr turns it off, ?hdr turns it on for Portal.
+Module.p2hdr = typeof location !== 'undefined' && (/[?&]hdr\b/.test(location.search) || (P2_GAME === 'portal2' && !/[?&]nohdr\b/.test(location.search)));
+if (Module.p2hdr) { var hdrAt = Module['arguments'].indexOf('+mat_hdr_level'); Module['arguments'][hdrAt + 1] = '2'; Module['arguments'].push('-webhdr'); }
 if (typeof location !== 'undefined' && /[?&]clientview\b/.test(location.search)) Module['arguments'].push('-liftedview');
 // ?cmd=a%201;b%202: console commands at launch (+a 1 +b 2), for tests
 if (typeof location !== 'undefined') { var cmdArg = /[?&]cmd=([^&]*)/.exec(location.search); if (cmdArg) decodeURIComponent(cmdArg[1]).split(';').forEach(function (c) { var w = c.trim().split(/\s+/); if (w[0]) Module['arguments'].push('+' + w[0], ...w.slice(1)); }); }

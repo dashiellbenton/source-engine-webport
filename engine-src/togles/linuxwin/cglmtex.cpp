@@ -1140,6 +1140,20 @@ void CGLMTex::CalcTexelDataOffsetAndStrides( int sliceIndex, int x, int y, int z
 	*zStrideOut	= zStride;
 }
 
+#ifdef __EMSCRIPTEN__
+// Port: [0, 1] float to IEEE half bits (round to nearest; values here are never negative, infinite or NaN)
+static uint16_t FloatToHalfBits( float f )
+{
+	union { float f; uint32_t u; } v; v.f = f;
+	uint32_t u = v.u, e = ( u >> 23 ) & 0xff, m = u & 0x7fffff;
+	if ( e < 103 ) return 0;
+	if ( e < 113 ) { m |= 0x800000; uint32_t shift = 126 - e; return (uint16_t)( ( m + ( 1u << ( shift - 1 ) ) ) >> shift ); }
+	uint32_t h = ( ( e - 112 ) << 10 ) | ( m >> 13 );
+	h += ( m >> 12 ) & 1;
+	return (uint16_t)MIN( h, 0x7bffu );
+}
+#endif
+
 extern void convert_texture( GLenum &internalformat, GLsizei width, GLsizei height, GLenum &format, GLenum &type, void *data );
 
 GLubyte *CGLMTex::ReadTexels( GLMTexLockDesc *desc, bool readWholeSlice, bool readOnly )
@@ -3363,6 +3377,13 @@ void convert_texture( GLenum &internalformat, GLsizei width, GLsizei height, GLe
 	{
 		if( internalformat == GL_RGBA16 && !gGL->m_bHave_GL_EXT_texture_norm16 )
 		{
+#ifdef __EMSCRIPTEN__
+			// Port: half floats in place of 16-bit normalized (same size, filterable in WebGL2). HDR lightmaps are stored at 1/16, so
+			// 8 bits dropped every dim luxel to zero.
+			uint16_t *_data = (uint16_t*)data;
+			for( int i = 0; i < width*height*4; i++ )
+				_data[i] = FloatToHalfBits( _data[i] * ( 1.0f / 65535.0f ) );
+#else
 			uint16_t *_data = (uint16_t*)data;
 			uint8_t *new_data = (uint8_t*)data;
 
@@ -3373,14 +3394,21 @@ void convert_texture( GLenum &internalformat, GLsizei width, GLsizei height, GLe
 				new_data[i+2] = _data[i+2] >> 8;
 				new_data[i+3] = _data[i+3] >> 8;
 			}
+#endif
 		}
 	}
 
 	if( internalformat == GL_RGBA16 && !gGL->m_bHave_GL_EXT_texture_norm16 )
 	{
+#ifdef __EMSCRIPTEN__
+		internalformat = GL_RGBA16F;
+		format = GL_RGBA;
+		type = GL_HALF_FLOAT;
+#else
 		internalformat = GL_RGBA;
 		format = GL_RGBA;
 		type = GL_UNSIGNED_BYTE;
+#endif
 	}
 
 	if( type == GL_UNSIGNED_INT_8_8_8_8_REV )
