@@ -628,6 +628,9 @@ void CShaderDeviceMgrBase::LoadHardwareCaps( KeyValues *pGroup, HardwareCaps_t &
 	{
 		caps.m_UseFastClipping = ReadBool( pGroup, "NoUserClipPlanes", caps.m_UseFastClipping );
 	}
+#ifdef __EMSCRIPTEN__
+	caps.m_UseFastClipping = caps.m_MaxUserClipPlanes == 0; // Port: togles clips in its shaders; see ComputeCapsFromD3D
+#endif
 
 	caps.m_bNeedsATICentroidHack = ReadBool( pGroup, "CentroidHack", caps.m_bNeedsATICentroidHack );
 	caps.m_bDisableShaderOptimizations = ReadBool( pGroup, "DisableShaderOptimizations", caps.m_bDisableShaderOptimizations );

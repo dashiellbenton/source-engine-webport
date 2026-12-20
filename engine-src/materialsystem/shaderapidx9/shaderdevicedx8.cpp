@@ -1165,6 +1165,15 @@ bool CShaderDeviceMgrDx8::ComputeCapsFromD3D( HardwareCaps_t *pCaps, int nAdapte
 	{
 		pCaps->m_UseFastClipping = true;
 	}
+#ifdef __EMSCRIPTEN__
+	// Port: togles clips in the translated shaders (p2ClipPlane), so use real clip planes. Fast clipping's oblique projection
+	// leaves depth inside a portal view unrelated to the portal plane, and Portal 2's client doesn't reset it, so the portal rim
+	// glow (depth-tested against that) only showed outside the hole.
+	else
+	{
+		pCaps->m_UseFastClipping = false;
+	}
+#endif
 
 	pCaps->m_MaxSimultaneousRenderTargets = caps.NumSimultaneousRTs;
 

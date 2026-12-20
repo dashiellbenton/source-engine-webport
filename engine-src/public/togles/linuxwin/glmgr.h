@@ -541,8 +541,23 @@ FORCEINLINE void GLContextGetDefault( GLViewportDepthRange_t *dst )
 }
 
 //                                                                      --- GLClipPlaneEnable ---
+#ifdef __EMSCRIPTEN__
+// Port: WebGL has no fixed-function clip planes; the translated shaders clip with these (p2ClipPlane, discard in the pixel shader).
+extern __attribute__((visibility("default"))) float g_p2ClipPlanes[2][4];
+extern __attribute__((visibility("default"))) bool g_p2ClipEnable[2];
+extern __attribute__((visibility("default"))) int g_p2ClipSerial;
+#endif
+
 FORCEINLINE void GLContextSetIndexed( GLClipPlaneEnable_t *src, int index )
 {
+#ifdef __EMSCRIPTEN__
+	if ( index < 2 && g_p2ClipEnable[index] != ( src->enable != 0 ) )
+	{
+		g_p2ClipEnable[index] = src->enable != 0;
+		g_p2ClipSerial++;
+	}
+	return;
+#endif
 #if GLMDEBUG
 	if (CommandLine()->FindParm("-caps_noclipplanes"))
 	{
@@ -558,6 +573,10 @@ FORCEINLINE void GLContextSetIndexed( GLClipPlaneEnable_t *src, int index )
 
 FORCEINLINE void GLContextGetIndexed( GLClipPlaneEnable_t *dst, int index )
 {
+#ifdef __EMSCRIPTEN__
+	dst->enable = index < 2 && g_p2ClipEnable[index];
+	return;
+#endif
 	dst->enable = gGL->glIsEnabled( GL_CLIP_PLANE0 + index );
 }
 

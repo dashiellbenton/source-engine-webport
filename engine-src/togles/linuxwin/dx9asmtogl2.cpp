@@ -3708,6 +3708,8 @@ int D3DToGL::TranslateShader( uint32* code, CUtlBuffer *pBufDisassembledCode, bo
 		StrcatToHeaderCode( "uniform float flSRGBWrite;\n" );
 	}
 #ifdef __EMSCRIPTEN__
+	// Port: user clip planes, clipped in the pixel shader (WebGL has no gl_ClipDistance)
+	StrcatToHeaderCode( m_bVertexShader ? "uniform vec4 p2ClipPlane[2];\nout vec2 p2ClipDist;\n" : "in vec2 p2ClipDist;\n" );
 	if ( !m_bVertexShader )
 	{
 		// Port: bit n set = sampler n is a render target read with sRGB on, so decode here (WebGL has no per-sampler decode toggle).
@@ -3801,6 +3803,10 @@ int D3DToGL::TranslateShader( uint32* code, CUtlBuffer *pBufDisassembledCode, bo
 //			StrcatToALUCode( "gl_ClipVertex = vTempPos;\n" ); // if user clip is enabled, jam clip space position into gl_ClipVertex
 		}
 		
+#ifdef __EMSCRIPTEN__
+		// Port: D3D clip space position here, before the GL z/y fixups, as the planes from SetClipPlane expect
+		StrcatToALUCode( "p2ClipDist = vec2( dot( vTempPos, p2ClipPlane[0] ), dot( vTempPos, p2ClipPlane[1] ) );\n" );
+#endif
 		if ( m_bDoFixupZ  || m_bDoFixupY )
 		{
 			// TODO: insert clip distance computation something like this:
@@ -3938,6 +3944,10 @@ int D3DToGL::TranslateShader( uint32* code, CUtlBuffer *pBufDisassembledCode, bo
 		StrcatToHeaderCode( "\nuniform float alpha_ref;\n" );	
 
 	StrcatToHeaderCode( "\nvoid main()\n{\n" );
+#ifdef __EMSCRIPTEN__
+	if ( m_bVertexShader )
+		StrcatToHeaderCode( "p2ClipDist = vec2( 1.0 );\n" );
+#endif
 	if ( m_bUsedAtomicTempVar )
 	{
 		PrintToBufWithIndents( *m_pBufHeaderCode, "vec4 %s;\n\n", g_pAtomicTempVarName );
@@ -3961,6 +3971,10 @@ int D3DToGL::TranslateShader( uint32* code, CUtlBuffer *pBufDisassembledCode, bo
 
 	if( !gGL->m_bHave_GL_QCOM_alpha_test && m_iFragDataCount && bVertexShader )
 		StrcatToALUCode( "if( gl_FragData[0].a < alpha_ref ) { discard; };\n" );
+#ifdef __EMSCRIPTEN__
+	if ( !m_bVertexShader )
+		StrcatToALUCode( "if ( min( p2ClipDist.x, p2ClipDist.y ) < 0.0 ) { discard; }\n" );
+#endif
 
 	strcat_s( (char*)m_pBufALUCode->Base(), m_pBufALUCode->Size(), "}\n" );
 
