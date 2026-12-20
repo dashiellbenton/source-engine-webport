@@ -100,6 +100,11 @@ private:
 	void UnserializeElementArrayAttribute( CUtlBuffer &buf, CDmxAttribute *pAttribute, CUtlVector<CDmxElement*> &elementList );
 	bool UnserializeAttributes( CUtlBuffer &buf, CDmxElement *pElement, CUtlVector<CDmxElement*> &elementList, int nStrings, int *offsetTable, char *stringTable );
 	int GetStringOffsetTable( CUtlBuffer &buf, int *offsetTable, int nStrings );
+
+	// Binary encoding 3 reads like 2. Encoding 4 and later (Portal 2's particle files use 5) store the string count as an int,
+	// and element names and single string attribute values as string table indices; encoding 5 makes those indices ints.
+	int GetStringIndex( CUtlBuffer &buf ) const { return m_nEncodingVersion >= 5 ? buf.GetInt() : buf.GetShort(); }
+	int m_nEncodingVersion;
 };
 
 
@@ -344,8 +349,8 @@ bool CDmxSerializer::UnserializeAttributes( CUtlBuffer &buf, CDmxElement *pEleme
 		const char *pName = NULL;
 		if ( stringTable )
 		{
-			int si = buf.GetShort();
-			if ( si >= nStrings )
+			int si = GetStringIndex( buf );
+			if ( si < 0 || si >= nStrings )
 				return false;
 			pName = stringTable + offsetTable[ si ];
 		}
@@ -364,6 +369,20 @@ bool CDmxSerializer::UnserializeAttributes( CUtlBuffer &buf, CDmxElement *pEleme
 		{
 		default:
 			pAttribute->Unserialize( nAttributeType, buf );
+			break;
+
+		case AT_STRING:
+			if ( m_nEncodingVersion >= 4 && stringTable )
+			{
+				int si = GetStringIndex( buf );
+				if ( si < 0 || si >= nStrings )
+					return false;
+				pAttribute->SetValue( (const char *)( stringTable + offsetTable[ si ] ) );
+			}
+			else
+			{
+				pAttribute->Unserialize( nAttributeType, buf );
+			}
 			break;
 
 		case AT_ELEMENT:
@@ -412,8 +431,9 @@ int CDmxSerializer::GetStringOffsetTable( CUtlBuffer &buf, int *offsetTable, int
 //-----------------------------------------------------------------------------
 bool CDmxSerializer::Unserialize( CUtlBuffer &buf, int nEncodingVersion, CDmxElement **ppRoot )
 {
-	if ( nEncodingVersion < 0 || nEncodingVersion > 2 )
+	if ( nEncodingVersion < 0 || nEncodingVersion > 5 )
 		return false;
+	m_nEncodingVersion = nEncodingVersion;
 
 	bool bReadStringTable = nEncodingVersion >= 2;
 
@@ -430,7 +450,7 @@ bool CDmxSerializer::Unserialize( CUtlBuffer &buf, int nEncodingVersion, CDmxEle
 	char *stringTable = NULL;
 	if ( bReadStringTable )
 	{
-		nStrings = buf.GetShort();
+		nStrings = nEncodingVersion >= 4 ? buf.GetInt() : buf.GetShort();
 		if ( nStrings > 0 )
 		{
 			offsetTable = ( int* )stackalloc( nStrings * sizeof( int ) );
@@ -467,8 +487,8 @@ bool CDmxSerializer::Unserialize( CUtlBuffer &buf, int nEncodingVersion, CDmxEle
 		const char *pType = NULL;
 		if ( stringTable )
 		{
-			int si = buf.GetShort();
-			if ( si >= nStrings )
+			int si = GetStringIndex( buf );
+			if ( si < 0 || si >= nStrings )
 				return false;
 			pType = stringTable + offsetTable[ si ];
 		}
@@ -477,7 +497,17 @@ bool CDmxSerializer::Unserialize( CUtlBuffer &buf, int nEncodingVersion, CDmxEle
 			buf.GetString( pTypeBuf );
 			pType = pTypeBuf;
 		}
-		buf.GetString( pName );
+		if ( nEncodingVersion >= 4 && stringTable )
+		{
+			int si = GetStringIndex( buf );
+			if ( si < 0 || si >= nStrings )
+				return false;
+			Q_strncpy( pName, stringTable + offsetTable[ si ], sizeof( pName ) );
+		}
+		else
+		{
+			buf.GetString( pName );
+		}
 		buf.Get( &id, sizeof(DmObjectId_t) );
 
 		CDmxElement *pElement = new CDmxElement( pType );
