@@ -52,7 +52,11 @@ public:
 	void GetTexCoordRange( float *pMinU, float *pMinV, float *pMaxU, float *pMaxV );
 
 private:
-	IVideoMaterial *m_VideoMaterial;
+	// Portal 2's client.so (lifted in the web build) draws sprites that this client initialised, so the first fields keep its layout:
+	// two 16-bit video handles, 0xFFFF for none. Its GetMaterial treats any other value as a video and returns m_material[0] for
+	// every render mode, which drew additive and glow sprites opaque. The video material pointer moved to the end.
+	unsigned short m_nP2AVIHandle;
+	unsigned short m_nP2BIKHandle;
 	int m_width;
 	int m_height;
 	int m_numFrames;
@@ -60,6 +64,7 @@ private:
 	int m_orientation;
 	float m_hudSpriteColor[3];
 	float up, down, left, right;
+	IVideoMaterial *m_VideoMaterial;
 };
 
 #endif // ENGINESPRITE_H

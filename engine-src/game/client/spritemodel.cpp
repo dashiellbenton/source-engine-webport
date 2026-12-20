@@ -221,6 +221,7 @@ static unsigned int spriteOrientationCache = 0;
 bool CEngineSprite::Init( const char *pName )
 {
 	m_VideoMaterial = NULL;
+	m_nP2AVIHandle = m_nP2BIKHandle = 0xFFFF;
 	for ( int i = 0; i < kRenderModeCount; ++i )
 	{
 		m_material[ i ] = NULL;
