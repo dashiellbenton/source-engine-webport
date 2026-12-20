@@ -1,5 +1,5 @@
 // First draw whose program label contains window.__prog: its pc[0..31] uniforms, blend/depth state, bound 2D textures (sampled means through
-// a test program), and the fragment shader source. Result in window.__probe.
+// a test program), and the fragment shader source. Result in window.__probe. window.__progSkip = n skips the first n matching draws.
 (async () => {
   const gl = GLctx, want = window.__prog; let out = null;
   const vs = '#version 300 es\nin vec2 p; out vec2 uv; void main(){ uv = p * 0.5 + 0.5; gl_Position = vec4(p, 0, 1); }';
@@ -8,7 +8,7 @@
   const orig = gl.drawElements;
   gl.drawElements = function () {
     const p = gl.getParameter(gl.CURRENT_PROGRAM);
-    if (!out && p && label(p).indexOf(want) >= 0) {
+    if (!out && p && label(p).indexOf(want) >= 0 && (window.__progSkip = (window.__progSkip | 0) - 1) < 0) {
       const pc = {}; for (let i = 0; i < 32; i++) { const l = gl.getUniformLocation(p, 'pc[' + i + ']'); if (l) pc[i] = Array.from(gl.getUniform(p, l)).map((x) => +x.toPrecision(4)); }
       const st = { blend: gl.isEnabled(gl.BLEND), src: gl.getParameter(gl.BLEND_SRC_RGB), dst: gl.getParameter(gl.BLEND_DST_RGB), eq: gl.getParameter(gl.BLEND_EQUATION_RGB), depthFunc: gl.getParameter(gl.DEPTH_FUNC), depthMask: gl.getParameter(gl.DEPTH_WRITEMASK), colorMask: gl.getParameter(gl.COLOR_WRITEMASK), stencil: gl.isEnabled(gl.STENCIL_TEST) };
       const samplers = {}; const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);

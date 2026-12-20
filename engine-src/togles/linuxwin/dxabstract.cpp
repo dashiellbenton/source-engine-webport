@@ -5888,6 +5888,14 @@ HRESULT IDirect3DDevice9::SetClipPlane(DWORD Index,CONST float* pPlane)
 
 		gl.m_ClipPlaneEquation[ Index ] = peq;
 		FlushClipPlaneEquation();
+#ifdef __EMSCRIPTEN__
+		// Port: the shaders clip with the D3D clip space plane as given (p2ClipPlane, before the GL z/y fixups)
+		if ( Index < 2 && memcmp( pPlane, g_p2ClipPlanes[Index], sizeof( float ) * 4 ) )
+		{
+			memcpy( g_p2ClipPlanes[Index], pPlane, sizeof( float ) * 4 );
+			g_p2ClipSerial++;
+		}
+#endif
 
 		// m_ctx->WriteClipPlaneEquation( &peq, Index );
 	}

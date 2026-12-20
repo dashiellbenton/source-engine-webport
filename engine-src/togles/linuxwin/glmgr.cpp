@@ -47,6 +47,12 @@
 // memdbgon -must- be the last include file in a .cpp file.
 #include "tier0/memdbgon.h"
 
+#ifdef __EMSCRIPTEN__
+__attribute__((visibility("default"))) float g_p2ClipPlanes[2][4] = { { 0, 0, 0, 1 }, { 0, 0, 0, 1 } };
+__attribute__((visibility("default"))) bool g_p2ClipEnable[2];
+__attribute__((visibility("default"))) int g_p2ClipSerial = 1;
+#endif
+
 
 // Whether the code should use gl_arb_debug_output. This causes error messages to be streamed, via callback, to the application. 
 // It is much friendlier to the MTGL driver. 

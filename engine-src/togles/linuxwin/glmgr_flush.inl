@@ -264,6 +264,18 @@ FORCEINLINE void GLMContext::FlushDrawStates( uint nStartIndex, uint nEndIndex, 
 			m_pBoundPair->m_fakeSRGBEnableValue = flWantSRGB;
 		}
 	}
+	if ( m_pBoundPair->m_locVertexClipPlanes >= 0 && m_pBoundPair->m_ClipPlaneSerial != g_p2ClipSerial )
+	{
+		// Port: disabled planes become (0,0,0,1), which keeps every vertex (distance = w)
+		float planes[8];
+		for ( int i = 0; i < 2; i++ )
+		{
+			static const float keep[4] = { 0, 0, 0, 1 };
+			memcpy( planes + i * 4, g_p2ClipEnable[i] ? g_p2ClipPlanes[i] : keep, sizeof( keep ) );
+		}
+		gGL->glUniform4fv( m_pBoundPair->m_locVertexClipPlanes, 2, planes );
+		m_pBoundPair->m_ClipPlaneSerial = g_p2ClipSerial;
+	}
 	if ( m_pBoundPair->m_locFragmentSRGBReadMask >= 0 )
 	{
 		// Port: render targets read with sRGB on get decoded in the shader; other textures were converted to sRGB formats.

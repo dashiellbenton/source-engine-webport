@@ -717,6 +717,8 @@ CGLMShaderPair::CGLMShaderPair( GLMContext *ctx  )
 	m_fakeSRGBEnableValue = -1.0f;
 	m_locFragmentSRGBReadMask = -1;
 	m_SRGBReadMaskValue = -1;
+	m_locVertexClipPlanes = -1;
+	m_ClipPlaneSerial = 0;
 	
 	memset( m_locSamplers, 0xFF, sizeof( m_locSamplers ) );
 	
@@ -864,6 +866,8 @@ bool CGLMShaderPair::ValidateProgramPair()
 			m_fakeSRGBEnableValue = -1.0f;
 			m_locFragmentSRGBReadMask = gGL->glGetUniformLocation( m_program, "p2SRGBReadMask" );
 			m_SRGBReadMaskValue = -1;
+			m_locVertexClipPlanes = gGL->glGetUniformLocation( m_program, "p2ClipPlane" );
+			m_ClipPlaneSerial = 0;
 
 			for (int sampler = 0; sampler < 16; sampler++)
 			{
@@ -895,6 +899,8 @@ bool CGLMShaderPair::ValidateProgramPair()
 			m_fakeSRGBEnableValue = -999;
 			m_locFragmentSRGBReadMask = -1;
 			m_SRGBReadMaskValue = -1;
+			m_locVertexClipPlanes = -1;
+			m_ClipPlaneSerial = 0;
 
 			memset( m_locSamplers, 0xFF, sizeof(m_locSamplers) );
 
