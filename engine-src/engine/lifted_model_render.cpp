@@ -494,13 +494,20 @@ double LiftedModelRender( int slot, int *a )
 			CMatRenderContextPtr pRenderContext( materials );
 			pRenderContext->BindLocalCubemap( cube );
 		}
+		// The client sets the render view's blend only for its translucent pass (STUDIO_TRANSPARENCY); the opaque pass keeps whatever
+		// the last draw left (a glow sprite's 0.5). Studiorender then took every material as translucent and drew nothing in the opaque
+		// pass, so the opaque pass draws unfaded.
+		unsigned int studioFlags = (unsigned int)a[7];
 		extern float r_blend;
 		extern float r_colormod[3];
 		g_pStudioRender->SetColorModulation( r_colormod );
-		g_pStudioRender->SetAlphaModulation( r_blend );
+		g_pStudioRender->SetAlphaModulation( ( studioFlags & STUDIO_TRANSPARENCY ) ? r_blend : 1.0f );
 		g_pStudioRender->SetEyeViewTarget( info.m_pStudioHdr, info.m_Body, CurrentViewOrigin() );
-		// STUDIO_TWOPASS (8): the opaque pass, or with STUDIO_DRAWTRANSLUCENTSUBMODELS (4) the translucent one
-		int flags = !( a[7] & 8 ) ? STUDIORENDER_DRAW_ENTIRE_MODEL : ( a[7] & 4 ) ? STUDIORENDER_DRAW_TRANSLUCENT_ONLY : STUDIORENDER_DRAW_OPAQUE_ONLY;
+		// STUDIO_TWOPASS (8): the opaque pass, or with STUDIO_TRANSPARENCY (0x80000000) the translucent one, as the engine's own
+		// DrawModelSetup picks. Testing STUDIO_DRAWTRANSLUCENTSUBMODELS (4) instead drew both passes opaque-only, so two-pass models
+		// lost their translucent parts (the portal emitters' lit strips beside each portal).
+		int flags = !( studioFlags & STUDIO_TWOPASS ) ? STUDIORENDER_DRAW_ENTIRE_MODEL
+			: ( studioFlags & STUDIO_TRANSPARENCY ) ? STUDIORENDER_DRAW_TRANSLUCENT_ONLY : STUDIORENDER_DRAW_OPAQUE_ONLY;
 		g_pStudioRender->DrawModel( NULL, info, (matrix3x4_t *)a[5], NULL, NULL, origin, flags | STUDIORENDER_DRAW_NO_FLEXES );
 		s_nDrawn++;
 		s_nSingleDraws++;
