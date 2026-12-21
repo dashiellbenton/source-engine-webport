@@ -391,7 +391,7 @@ Module.p2client = (function () {
     // IResourceAccessControl (VResourceAccessControl001): IsAccessAllowed(type, name) is slot 12. A new particle effect asks it with type 3
     // (particle system) and takes the "error" definition when refused, so as a soft interface every particle effect (portal edges, the
     // portal gun, sparks, dust) ran the error system's empty debug material and drew nothing. Everything is allowed.
-    rt.provide('VResourceAccessControl001', rt.iface('VResourceAccessControl001', { 12: function () { return 1; } }));
+    rt.provide('VResourceAccessControl001', rt.iface('VResourceAccessControl001', { 12: function () { var c = report.accessCalls = report.accessCalls || {}, k = rt.arg(1) + ':' + rt.cstr(rt.arg(2) >>> 0); c[k] = (c[k] || 0) + 1; return 1; } })); // tests: report.accessCalls counts IsAccessAllowed(type, name)
     // VBik001, Portal 2's Bink interface (elevator and in-world movie screens): short handles over the fork's IVideoServices, in
     // engine/lifted_video.cpp. SetFrame (slot 18; the screens ask for frame 1 when they come into view) is left alone: the movies loop.
     var bik = function (n) { var b = report.bik = report.bik || {}; b[n] = (b[n] || 0) + 1; return resolveGlobalSymbol('p2_bik_' + n).sym; }, bikHandle = function () { return rt.arg(1) & 0xffff; }; // tests: report.bik counts calls per slot
